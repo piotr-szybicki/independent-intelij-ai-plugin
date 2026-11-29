@@ -17,3 +17,5 @@ take, so a method can be read on its own. Read a file whole only when the outlin
 shows it is small, or when what you need is code the outline does not name.
 
 Use summary tool each time you want to run a build a longer output.
+
+Try to call multiple tools in a single turn. To minimize the numbers of round trips.
