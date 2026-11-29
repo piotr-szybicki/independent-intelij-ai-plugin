@@ -409,7 +409,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
         private var turn: Future<*>? = null
 
         private val input =
-            ChatInputPane("Ask AI about this project.").apply {
+            ChatInputPane("Ask AI about this project…").apply {
                 name = "chat.promptInput"
             }
         private val promptHistory = PromptHistory()
@@ -884,7 +884,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
                     .map { it.trim() }
                     .firstOrNull { it.isNotEmpty() }
                     .orEmpty()
-            return if (line.length <= 90) line else line.take(89).trimEnd() + "."
+            return if (line.length <= 90) line else line.take(89).trimEnd() + "…"
         }
 
         private fun showCompaction(result: HistoryCompaction.Result) {
@@ -1259,7 +1259,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
             val checkpointHistorySize = history.size
             history.add(ChatMessage.text("user", spec))
             showUserMessage(
-                "**Specification for @${definition.name}** - `$displayPath`\n\n$spec",
+                "**Specification for @${definition.name}** — `$displayPath`\n\n$spec",
                 checkpointHistorySize = checkpointHistorySize,
                 promptDraft = spec,
             )
@@ -1290,7 +1290,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
 
             AgentFiles.open(project, path)
             statusLabel.text =
-                "Returned to the chat that started this agent - edit ${AgentPath.display(project, path)} " +
+                "Returned to the chat that started this agent — edit ${AgentPath.display(project, path)} " +
                 "there before sending it."
             openChat(parentChatId)
             return true
@@ -1305,7 +1305,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
             invokedSkills.map { skill ->
                 val path = SkillPath.display(project, skill.file)
                 PrependedBlock(
-                    marker = "?? `/${skill.name}`",
+                    marker = "🧭 `/${skill.name}`",
                     body =
                         "The user invoked the skill \"${skill.name}\" for this message by typing " +
                             "/${skill.name}. Its instructions are in `$path`: read that file first and " +
@@ -1336,7 +1336,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 }
                 blocks +=
                     PrependedBlock(
-                        marker = "[Summary from @${returned.agentName} - $name]",
+                        marker = "[Summary from @${returned.agentName} — $name]",
                         body = "A summary returned by @${returned.agentName}, from the chat that ran it:\n\n$text",
                     )
             }
@@ -1856,8 +1856,8 @@ class ChatToolWindowFactory : ToolWindowFactory {
             showError(
                 when {
                     next == null -> "Response hit the max_tokens limit and is incomplete."
-                    next != limit -> "Response hit the $limit-token limit - continuing at $next."
-                    else -> "Response hit the max_tokens limit - continuing."
+                    next != limit -> "Response hit the $limit-token limit — continuing at $next."
+                    else -> "Response hit the max_tokens limit — continuing."
                 },
             )
             return next
@@ -1867,7 +1867,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
             val extend = ToolCallLimitDialog.confirmExtendIterations(project, used)
             showError(
                 if (extend) {
-                    "Tool-call limit reached - continuing."
+                    "Tool-call limit reached — continuing."
                 } else {
                     "Stopped after $used rounds of tool calls. The reply is incomplete."
                 },
