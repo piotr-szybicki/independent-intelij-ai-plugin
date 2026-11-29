@@ -3,11 +3,8 @@ package com.github.piotrszybicki.independentintelijaiplugin.tools
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentTool
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
-import com.intellij.openapi.project.Project
 
-class AskTool(
-    @Suppress("UNUSED_PARAMETER") project: Project,
-) : AICodingAgentTool {
+class AskTool : AICodingAgentTool {
     override val name = "ask"
     override val description = "Ask the user a question and wait for a suggested or custom answer."
     override val inputSchema =
