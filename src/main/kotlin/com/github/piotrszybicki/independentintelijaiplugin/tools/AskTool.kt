@@ -54,19 +54,17 @@ internal fun ask(
     choose: (String, List<String>) -> String?,
 ): String {
     val question = input.get("question")
-    if (question == null ||
-        !question.isJsonPrimitive ||
-        !question.asJsonPrimitive.isString ||
-        question.asString.isBlank()
-    ) {
+    if (question == null || !question.isJsonPrimitive || !question.asJsonPrimitive.isString) {
+        return "Error: 'question' must be a non-empty string"
+    }
+    if (question.asString.isBlank()) {
         return "Error: 'question' must be a non-empty string"
     }
     val answers = input.get("answers")
-    if (answers == null ||
-        !answers.isJsonArray ||
-        answers.asJsonArray.size() == 0 ||
-        answers.asJsonArray.any { !it.isJsonPrimitive || !it.asJsonPrimitive.isString || it.asString.isBlank() }
-    ) {
+    if (answers == null || !answers.isJsonArray || answers.asJsonArray.size() == 0) {
+        return "Error: 'answers' must be a non-empty array of non-empty strings"
+    }
+    if (answers.asJsonArray.any { !it.isJsonPrimitive || !it.asJsonPrimitive.isString || it.asString.isBlank() }) {
         return "Error: 'answers' must be a non-empty array of non-empty strings"
     }
     return choose(question.asString, answers.asJsonArray.map { it.asString }) ?: "The user cancelled without answering."

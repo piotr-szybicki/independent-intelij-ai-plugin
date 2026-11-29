@@ -225,9 +225,7 @@ data class AgentConfiguration(
             entry: JsonObject,
         ): AgentConfiguration {
             val where = "configuration ${index + 1}"
-            if (entry.has("model")) {
-                throw AgentConfigurationException("$where uses obsolete \"model\"; use \"default-model\"")
-            }
+            rejectOldModel(entry, where)
             val name = entry.string(NAME).orEmpty().trim()
             if (name.isBlank()) throw AgentConfigurationException("$where has no \"$NAME\"")
 
@@ -320,6 +318,15 @@ data class AgentConfiguration(
                         ?: if (protocol == WireProtocol.ANTHROPIC_MESSAGES) DEFAULT_API_VERSION else "",
                 extraHeaders = customizations?.stringMap(name, EXTRA_HEADERS).orEmpty(),
             )
+        }
+
+        private fun rejectOldModel(
+            entry: JsonObject,
+            where: String,
+        ) {
+            if (entry.has("model")) {
+                throw AgentConfigurationException("$where uses obsolete \"model\"; use \"default-model\"")
+            }
         }
 
         fun render(
