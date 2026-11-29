@@ -15,11 +15,13 @@ object ToolCatalog {
 
     val entries: List<Entry> =
         listOf(
+            Entry("ask", ToolCategory.SUPPORT, true, ::AskTool),
             Entry("web_serch", ToolCategory.READ, false, ::TavilySearchTool),
             Entry("list_directory", ToolCategory.READ, true, ::ListDirectoryTool),
             Entry("read_project_file", ToolCategory.READ, true, ::ReadProjectFileTool),
             Entry("read_library_class", ToolCategory.READ, true, ::ReadLibraryClassTool),
             Entry("get_file_structure", ToolCategory.READ, true, { GetFileStructureTool(it) }),
+            Entry("get_file_problems", ToolCategory.READ, false, { GetFileProblemsTool(it) }),
             Entry("get_class_sturcture", ToolCategory.READ, true, ::GetClassStructureTool),
             Entry("attach_library_sources", ToolCategory.READ, false, ::AttachLibrarySourcesTool),
             Entry("find_in_files", ToolCategory.NAVIGATE, true, ::FindInFilesTool),

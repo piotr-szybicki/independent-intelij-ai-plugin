@@ -38,10 +38,13 @@ import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillCatalog
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillDefinition
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillPath
 import com.github.piotrszybicki.independentintelijaiplugin.tools.ProjectEnvironment
+import com.github.piotrszybicki.independentintelijaiplugin.tools.AskTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.RunShellCommandTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.SummarizeTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.ToolCatalog
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.google.gson.JsonArray
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -70,6 +73,7 @@ import java.awt.event.KeyEvent
 import java.nio.file.Path
 import java.util.Locale
 import java.util.concurrent.Future
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.BorderFactory
 import javax.swing.JButton
@@ -189,6 +193,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
         private val builtInTools = ToolCatalog.buildAll(project)
         private val shellTool = builtInTools.filterIsInstance<RunShellCommandTool>().firstOrNull()
         private val summarizeTool = builtInTools.filterIsInstance<SummarizeTool>().firstOrNull()
+        private val askTool = builtInTools.filterIsInstance<AskTool>().firstOrNull()
         private val log = Logger.getInstance(ChatToolWindowFactory::class.java)
 
         private var activeAgent: AgentDefinition? = null
@@ -264,7 +269,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
                     ?.toSet()
                     ?.let { names -> builtInTools.filter { it.name in names } }
                     ?: ToolCatalog.enabledIn(builtInTools)
-            val enabledMcp = mcp.enabledTools(defaults.mcpTools.orEmpty())
+            val enabledMcp = mcp.enabledTools(defaults.mcpTools ?: mcp.configuredDefaultTools())
             return DefaultTools(builtInTools + mcpTools, enabledBuiltIn + enabledMcp)
         }
 
@@ -354,11 +359,53 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 onContinue = { continueTurn() },
             )
 
+        private var cancelQuestion: (() -> Unit)? = null
+        private var pendingQuestion: CompletableFuture<String?>? = null
+
+        private fun presentQuestion(question: String, answers: List<String>): String? {
+            val result = CompletableFuture<String?>()
+            val questionChatId = chatId
+            ApplicationManager.getApplication().invokeLater({
+                if (result.isDone || cancelled.get() || chatId != questionChatId) return@invokeLater
+                val choices = JsonArray().apply { answers.forEach { add(it) } }.toString()
+                val index = rows.size
+                rows += StoredRow(StoredRow.QUESTION, text = question, details = choices)
+                pendingQuestion = result
+                val questionRow = transcript.addQuestion(question, answers, onAnswer = { answer ->
+                    if (result.complete(answer)) {
+                        rows[index] = rows[index].copy(summary = answer)
+                        cancelQuestion = null
+                        pendingQuestion = null
+                        saveCurrentChat(active = true)
+                    }
+                })
+                cancelQuestion = {
+                    if (result.complete(null) || result.getNow(null) == null) {
+                        questionRow.settle(null)
+                        rows.getOrNull(index)?.let { rows[index] = it.copy(status = StoredRow.CANCELLED) }
+                    }
+                    cancelQuestion = null
+                    pendingQuestion = null
+                }
+                saveCurrentChat(active = true)
+            }, project.disposed)
+            return try {
+                result.get()
+            } catch (e: InterruptedException) {
+                result.complete(null)
+                ApplicationManager.getApplication().invokeLater({
+                    if (pendingQuestion === result) cancelQuestion?.invoke()
+                }, project.disposed)
+                Thread.currentThread().interrupt()
+                null
+            }
+        }
+
         private val cancelled = AtomicBoolean(false)
         private var turn: Future<*>? = null
 
         private val input =
-            ChatInputPane("Ask AI about this project…").apply {
+            ChatInputPane("Ask AI about this project.").apply {
                 name = "chat.promptInput"
             }
         private val promptHistory = PromptHistory()
@@ -592,6 +639,8 @@ class ChatToolWindowFactory : ToolWindowFactory {
         override fun refreshProviderBar() = providerBar.refresh()
 
         override fun dispose() {
+            cancelQuestion?.invoke()
+            turn?.cancel(true)
             panels.remove(project)
             session.removeListener(sessionListener)
             saveCurrentChat(active = true, background = false)
@@ -684,6 +733,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
             id: String = ChatHistoryService.newChatId(),
             createdAt: Long = System.currentTimeMillis(),
         ) {
+            cancelQuestion?.invoke()
             chatId = id
             chatCreatedAt = createdAt
             history.clear()
@@ -830,7 +880,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
                     .map { it.trim() }
                     .firstOrNull { it.isNotEmpty() }
                     .orEmpty()
-            return if (line.length <= 90) line else line.take(89).trimEnd() + "…"
+            return if (line.length <= 90) line else line.take(89).trimEnd() + "."
         }
 
         private fun showCompaction(result: HistoryCompaction.Result) {
@@ -960,6 +1010,10 @@ class ChatToolWindowFactory : ToolWindowFactory {
                     transcript.addUserMessage(row.text)
                 }
                 StoredRow.ASSISTANT -> transcript.addAssistantMessage(row.text)
+                StoredRow.QUESTION -> {
+                    val choices = runCatching { JsonParser.parseString(row.details).asJsonArray.map { it.asString } }.getOrDefault(emptyList())
+                    transcript.addQuestion(row.text, choices, row.summary.takeIf { it.isNotEmpty() })
+                }
                 StoredRow.TOOL ->
                     transcript.addToolCall(
                         row.requestId.orEmpty(),
@@ -1199,7 +1253,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
             val checkpointHistorySize = history.size
             history.add(ChatMessage.text("user", spec))
             showUserMessage(
-                "**Specification for @${definition.name}** — `$displayPath`\n\n$spec",
+                "**Specification for @${definition.name}** - `$displayPath`\n\n$spec",
                 checkpointHistorySize = checkpointHistorySize,
                 promptDraft = spec,
             )
@@ -1230,7 +1284,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
 
             AgentFiles.open(project, path)
             statusLabel.text =
-                "Returned to the chat that started this agent — edit ${AgentPath.display(project, path)} " +
+                "Returned to the chat that started this agent - edit ${AgentPath.display(project, path)} " +
                 "there before sending it."
             openChat(parentChatId)
             return true
@@ -1245,7 +1299,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
             invokedSkills.map { skill ->
                 val path = SkillPath.display(project, skill.file)
                 PrependedBlock(
-                    marker = "🧭 `/${skill.name}`",
+                    marker = "?? `/${skill.name}`",
                     body =
                         "The user invoked the skill \"${skill.name}\" for this message by typing " +
                             "/${skill.name}. Its instructions are in `$path`: read that file first and " +
@@ -1276,7 +1330,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 }
                 blocks +=
                     PrependedBlock(
-                        marker = "[Summary from @${returned.agentName} — $name]",
+                        marker = "[Summary from @${returned.agentName} - $name]",
                         body = "A summary returned by @${returned.agentName}, from the chat that ran it:\n\n$text",
                     )
             }
@@ -1371,6 +1425,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
             val conversationId = chatId
             val agentPrompt = activeAgent?.prompt.orEmpty()
 
+            askTool?.bind(::presentQuestion)
             summarizeTool?.bind(agentTools(), conversationId, providerBar.configurationName)
 
             cancelled.set(false)
@@ -1582,6 +1637,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
             if (sendButton.isEnabled) return
             if (!cancelled.compareAndSet(false, true)) return
 
+            cancelQuestion?.invoke()
             turn?.cancel(true)
             showError("Stopped. The reply is incomplete.")
             setBusy(false)
@@ -1794,8 +1850,8 @@ class ChatToolWindowFactory : ToolWindowFactory {
             showError(
                 when {
                     next == null -> "Response hit the max_tokens limit and is incomplete."
-                    next != limit -> "Response hit the $limit-token limit — continuing at $next."
-                    else -> "Response hit the max_tokens limit — continuing."
+                    next != limit -> "Response hit the $limit-token limit - continuing at $next."
+                    else -> "Response hit the max_tokens limit - continuing."
                 },
             )
             return next
@@ -1805,7 +1861,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
             val extend = ToolCallLimitDialog.confirmExtendIterations(project, used)
             showError(
                 if (extend) {
-                    "Tool-call limit reached — continuing."
+                    "Tool-call limit reached - continuing."
                 } else {
                     "Stopped after $used rounds of tool calls. The reply is incomplete."
                 },

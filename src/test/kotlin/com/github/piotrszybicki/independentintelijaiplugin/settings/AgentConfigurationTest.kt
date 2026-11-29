@@ -7,13 +7,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentConfigurationTest {
+    @Test
+    fun `uses provider schema and rejects old field names`() {
+        val provider = AgentConfiguration.parseAll(
+            """{"providers":[{"name":"Example","default-model":"second","models":["first","second"],"url":"https://x/v1/responses"}]}""",
+        ).single()
+        assertEquals("second", provider.model)
+        assertThrows(AgentConfigurationException::class.java) {
+            AgentConfiguration.parseAll("""{"configurations":[]}""")
+        }
+        assertThrows(AgentConfigurationException::class.java) {
+            AgentConfiguration.parseAll("""{"providers":[{"name":"Example","model":"old","models":["new"],"url":"https://x"}]}""")
+        }
+    }
+
     private val minimal =
         """
         {
-          "configurations": [
+          "providers": [
             {
               "name": "Anthropic",
-              "model": "claude-sonnet-5",
+              "default-model": "claude-sonnet-5",
               "url": "https://api.anthropic.com/v1/messages",
               "token": "${'$'}MY_TOKEN"
             }
@@ -69,7 +83,7 @@ class AgentConfigurationTest {
                 .parseAll(
                     """
                     [{
-                      "name": "One", "model": "gpt-5.6-sol", "url": "https://x/v1/responses", "token": "t",
+                      "name": "One", "default-model": "gpt-5.6-sol", "url": "https://x/v1/responses", "token": "t",
                       "models": ["gpt-5", "gpt-5-mini"]
                     }]
                     """.trimIndent(),
@@ -121,7 +135,7 @@ class AgentConfigurationTest {
             AgentConfiguration
                 .parseAll(
                     """
-                    [{"name": "Local", "model": "m", "url": "http://localhost:11434/v1/chat/completions", "token": "t"}]
+                    [{"name": "Local", "default-model": "m", "url": "http://localhost:11434/v1/chat/completions", "token": "t"}]
                     """.trimIndent(),
                 ).single()
 
@@ -135,7 +149,7 @@ class AgentConfigurationTest {
                 .parseAll(
                     """
                     [{
-                      "name": "One", "model": "m", "url": "https://x/v1/messages", "token": "t",
+                      "name": "One", "default-model": "m", "url": "https://x/v1/messages", "token": "t",
                       "thinking": "off", "effort": "xhigh", "max-tokens": 32000, "context-window": 0
                     }]
                     """.trimIndent(),
@@ -154,7 +168,7 @@ class AgentConfigurationTest {
                 .parseAll(
                     """
                     [{
-                      "name": "Slow", "model": "m", "url": "https://x/v1/messages", "token": "t",
+                      "name": "Slow", "default-model": "m", "url": "https://x/v1/messages", "token": "t",
                       "request-timeout-seconds": 300
                     }]
                     """.trimIndent(),
@@ -168,7 +182,7 @@ class AgentConfigurationTest {
         val zero =
             """
             [{
-              "name": "One", "model": "m", "url": "https://x/v1/messages", "token": "t",
+              "name": "One", "default-model": "m", "url": "https://x/v1/messages", "token": "t",
               "request-timeout-seconds": 0
             }]
             """.trimIndent()
@@ -180,7 +194,7 @@ class AgentConfigurationTest {
     fun `refuses a reply limit below one`() {
         val zero =
             """
-            [{"name": "One", "model": "m", "url": "https://x/v1/messages", "token": "t", "max-tokens": 0}]
+            [{"name": "One", "default-model": "m", "url": "https://x/v1/messages", "token": "t", "max-tokens": 0}]
             """.trimIndent()
 
         assertThrows(AgentConfigurationException::class.java) { AgentConfiguration.parseAll(zero) }
@@ -190,7 +204,7 @@ class AgentConfigurationTest {
     fun `refuses a thinking value it does not know`() {
         val unknown =
             """
-            [{"name": "One", "model": "m", "url": "https://x/v1/messages", "token": "t", "thinking": "sometimes"}]
+            [{"name": "One", "default-model": "m", "url": "https://x/v1/messages", "token": "t", "thinking": "sometimes"}]
             """.trimIndent()
 
         assertThrows(AgentConfigurationException::class.java) { AgentConfiguration.parseAll(unknown) }
@@ -202,7 +216,7 @@ class AgentConfigurationTest {
             AgentConfiguration
                 .parseAll(
                     """
-                    [{"name": "One", "model": "m", "url": "https://x/v1/messages", "token": "t", "thinking": false}]
+                    [{"name": "One", "default-model": "m", "url": "https://x/v1/messages", "token": "t", "thinking": false}]
                     """.trimIndent(),
                 ).single()
 
@@ -216,10 +230,10 @@ class AgentConfigurationTest {
                 .parseAll(
                     """
                     {
-                      "configurations": [
+                      "providers": [
                         {
                           "name": "Gateway",
-                          "model": "claude-sonnet-5",
+                          "default-model": "claude-sonnet-5",
                           "url": "https://gateway.internal/v1/messages",
                           "token": "plain-text-token",
                           "header-type": "Authorization",
@@ -247,7 +261,7 @@ class AgentConfigurationTest {
                     [
                       {
                         "name": "Gateway",
-                        "model": "claude-sonnet-5",
+                        "default-model": "claude-sonnet-5",
                         "url": "https://gateway.internal/v1/messages",
                         "token": "t",
                         "additional-customizations": { "anthropic-version": "" }
@@ -292,7 +306,7 @@ class AgentConfigurationTest {
     fun `reads a bare array as well as the wrapper`() {
         val bare =
             """
-            [{"name": "One", "model": "m", "url": "https://x/v1/messages", "token": "t"}]
+            [{"name": "One", "default-model": "m", "url": "https://x/v1/messages", "token": "t"}]
             """.trimIndent()
 
         assertEquals("One", AgentConfiguration.parseAll(bare).single().name)
@@ -302,7 +316,7 @@ class AgentConfigurationTest {
     fun `refuses a configuration with no name`() {
         val error =
             assertThrows(AgentConfigurationException::class.java) {
-                AgentConfiguration.parseAll("""[{"model": "m", "url": "https://x/v1/messages"}]""")
+                AgentConfiguration.parseAll("""[{"default-model": "m", "url": "https://x/v1/messages"}]""")
             }
 
         assertTrue(error.message!!.contains("name"))
@@ -313,8 +327,8 @@ class AgentConfigurationTest {
         val duplicated =
             """
             [
-              {"name": "One", "model": "m", "url": "https://x/v1/messages", "token": "t"},
-              {"name": "One", "model": "m", "url": "https://y/v1/messages", "token": "t"}
+              {"name": "One", "default-model": "m", "url": "https://x/v1/messages", "token": "t"},
+              {"name": "One", "default-model": "m", "url": "https://y/v1/messages", "token": "t"}
             ]
             """.trimIndent()
 
@@ -325,7 +339,7 @@ class AgentConfigurationTest {
     fun `refuses a header type it does not know`() {
         val unknown =
             """
-            [{"name": "One", "model": "m", "url": "https://x/v1/messages", "token": "t", "header-type": "x-token"}]
+            [{"name": "One", "default-model": "m", "url": "https://x/v1/messages", "token": "t", "header-type": "x-token"}]
             """.trimIndent()
 
         assertThrows(AgentConfigurationException::class.java) { AgentConfiguration.parseAll(unknown) }
