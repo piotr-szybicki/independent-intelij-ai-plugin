@@ -15,8 +15,7 @@ chat is saved under its original chat in history, and edits use the normal chang
 The original assistant receives only `No problems Found` or `Problems were detected and fixed`.
 Cancellation, failed analysis, incomplete model output, concurrent edits, or repairs that make no
 progress return an error instead of claiming success. Files are never clipped to fit the model's
-context window. Existing `get_file_problems` selections map to `analyse_and_fix`;
-`apply_quick_fix` is no longer available.
+context window. Use `get_file_problems` for read-only diagnostics; `apply_quick_fix` is no longer available.
 
 ## Packaging it and installation
 
@@ -28,16 +27,16 @@ context window. Existing `get_file_problems` selections map to `analyse_and_fix`
 
 The archive lands in `build/distributions/`, named from `rootProject.name` in
 [settings.gradle.kts](./settings.gradle.kts) and `version` in [gradle.properties](./gradle.properties)
-— currently:
+- currently:
 
 ```
 build/distributions/IntelliJ Platform Plugin Template-0.0.1.zip
 ```
 
-Install that file into a real IDE with <kbd>Settings</kbd> > <kbd>Plugins</kbd> > <kbd>⚙️</kbd> >
-<kbd>Install Plugin from Disk…</kbd>, then restart. Remember the IDE only picks up
+Install that file into a real IDE with <kbd>Settings</kbd> > <kbd>Plugins</kbd> > <kbd>??</kbd> >
+<kbd>Install Plugin from Disk.</kbd>, then restart. Remember the IDE only picks up
 `INTELIJ_AI_SETTINGS`, so set them as user environment
-variables rather than in a shell — an IDE launched from a desktop shortcut or Toolbox will not see a
+variables rather than in a shell - an IDE launched from a desktop shortcut or Toolbox will not see a
 variable exported in your shell profile.
 
 ### Running it
@@ -62,23 +61,26 @@ Add `"tavily": { "token": "your-tavily-api-key" }` to the top-level JSON configu
 
 ### MCP servers
 
-Add an `mcpServers` object alongside `configurations` in the JSON file named by
+Add an `mcpServers` object alongside `providers` in the JSON file named by
 `INTELIJ_AI_SETTINGS`. For example, GitHub's remote server can use a personal access token:
 
 ```json
 "mcpServers": {
   "github": {
     "url": "https://api.githubcopilot.com/mcp/",
-    "headers": { "Authorization": "Bearer ${env:GITHUB_PAT}" }
+    "headers": { "Authorization": "Bearer ${env:GITHUB_PAT}" },
+    "tools": ["get_me", "get_commit"]
   }
 }
 ```
 
 Set `GITHUB_PAT` in the IDE's environment before starting it. Keep the surrounding JSON object
-and its existing `configurations` section; the example is one property, not a complete file.
+and its existing `providers` section; the example is one property, not a complete file.
 The chat's tool selector lists connected MCP tools. Changes to the configuration are picked up
 when tools are next requested. Connection and configuration errors are recorded in the IDE log.
-MCP tools start disabled unless named in `conversation-defaults.mcp-tools`. Changes in the chat
+When a server's `tools` array is present, only those tools are exposed and they are enabled by
+default. Omit it to expose all tools, which start disabled unless named in
+`conversation-defaults.mcp-tools`. That conversation setting overrides server defaults. Changes in the chat
 tool selector are remembered as the project's MCP defaults until the project closes; chats with
 their own saved selections keep those selections. Local servers can instead specify `command`,
 `args`, and `env`.

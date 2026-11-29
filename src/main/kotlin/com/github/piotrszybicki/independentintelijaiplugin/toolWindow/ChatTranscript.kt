@@ -159,6 +159,13 @@ internal class ChatTranscript(
     override fun addAssistantMessage(markdown: String) =
         intoAiTurn(AssistantRow(markdown) { command -> TerminalCommandPaste.paste(project, command) })
 
+    fun addQuestion(
+        question: String,
+        answers: List<String>,
+        savedAnswer: String? = null,
+        onAnswer: ((String) -> Unit)? = null,
+    ): QuestionRow = QuestionRow(question, answers, onAnswer, savedAnswer).also { intoAiTurn(it) }
+
     override fun addToolCall(
         requestId: String,
         name: String,
