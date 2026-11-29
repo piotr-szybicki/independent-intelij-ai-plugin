@@ -16,23 +16,24 @@ object ProjectSystemPrompt {
         requireNotNull(root) { "The project has no root directory for $FILE_NAME." }
         val file = root.resolve(FILE_NAME)
         require(Files.isRegularFile(file)) { "A readable $FILE_NAME is required in the project root: $file" }
-        val text = try {
-            Files.readString(file)
-        } catch (e: Exception) {
-            throw IllegalStateException("Cannot read $file: ${e.message}", e)
-        }
+        val text =
+            try {
+                Files.readString(file)
+            } catch (e: Exception) {
+                throw IllegalStateException("Cannot read $file: ${e.message}", e)
+            }
         return REFERENCE.replace(text) { match ->
             val name = match.groupValues[2]
-            val value = when (match.groupValues[1]) {
-                "env" -> environment(name)
-                else -> systemProperty(name)
-            }
+            val value =
+                when (match.groupValues[1]) {
+                    "env" -> environment(name)
+                    else -> systemProperty(name)
+                }
             value ?: match.value
         }
     }
 
     fun read(project: Project): String = read(project.basePath?.let { Path.of(it) })
 
-    fun unavailableReason(project: Project): String? =
-        runCatching { read(project) }.exceptionOrNull()?.message
+    fun unavailableReason(project: Project): String? = runCatching { read(project) }.exceptionOrNull()?.message
 }

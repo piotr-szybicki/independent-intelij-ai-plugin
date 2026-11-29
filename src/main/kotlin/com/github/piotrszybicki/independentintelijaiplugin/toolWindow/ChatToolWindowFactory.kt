@@ -31,10 +31,9 @@ import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpService
 import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpTool
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AICodingAgentSettingsConfigurable
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AICodingAgentSettingsState
-import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfiguration
-import com.github.piotrszybicki.independentintelijaiplugin.settings.ProjectSystemPrompt
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfigurations
 import com.github.piotrszybicki.independentintelijaiplugin.settings.ConversationTools
+import com.github.piotrszybicki.independentintelijaiplugin.settings.ProjectSystemPrompt
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillCatalog
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillDefinition
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillPath
@@ -126,7 +125,9 @@ class ChatToolWindowFactory : ToolWindowFactory {
         project: Project,
         toolWindow: ToolWindow,
     ) {
-        (AgentConfigurations.getInstance(project).unavailableReason ?: ProjectSystemPrompt.unavailableReason(project))?.let { reason ->
+        val unavailableReason =
+            AgentConfigurations.getInstance(project).unavailableReason ?: ProjectSystemPrompt.unavailableReason(project)
+        unavailableReason?.let { reason ->
             val content = ContentFactory.getInstance().createContent(unavailablePanel(reason), null, false)
             toolWindow.contentManager.addContent(content)
             return

@@ -104,7 +104,11 @@ class AICodingAgent(
 
     private fun systemPrompt(agentPrompt: String): String {
         val parts = mutableListOf(prompt())
-        runCatching { environment() }.getOrDefault("").trim().takeIf { it.isNotEmpty() }?.let { parts.add(it) }
+        runCatching { environment() }
+            .getOrDefault("")
+            .trim()
+            .takeIf { it.isNotEmpty() }
+            ?.let { parts.add(it) }
         agentPrompt.trim().takeIf { it.isNotEmpty() }?.let { parts.add(it) }
         runCatching { skills() }
             .getOrDefault("")
