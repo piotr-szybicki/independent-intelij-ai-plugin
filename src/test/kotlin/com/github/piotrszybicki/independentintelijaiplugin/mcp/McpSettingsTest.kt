@@ -8,15 +8,17 @@ import org.junit.Test
 class McpSettingsTest {
     @Test
     fun `reads configured server tool selection`() {
-        val config = McpServerConfig.parseSettings(
-            """{"mcpServers":{"github":{"url":"https://example.com/mcp","tools":["get_me","get_commit"]}}}""",
-        ).single()
+        val config =
+            McpServerConfig
+                .parseSettings(
+                    """{"mcpServers":{"github":{"url":"https://example.com/mcp","tools":["get_me","get_commit"]}}}""",
+                ).single()
         assertEquals(listOf("get_me", "get_commit"), config.tools)
-        assertEquals(emptyList<String>(), McpServerConfig.parseSettings(
-            """{"mcpServers":{"github":{"url":"https://example.com","tools":[]}}}""",
-        ).single().tools)
+        val empty = """{"mcpServers":{"github":{"url":"https://example.com","tools":[]}}}"""
+        assertEquals(emptyList<String>(), McpServerConfig.parseSettings(empty).single().tools)
         assertThrows(McpConfigException::class.java) {
-            McpServerConfig.parseSettings("""{"mcpServers":{"github":{"url":"https://example.com","tools":"get_me"}}}""")
+            val invalid = """{"mcpServers":{"github":{"url":"https://example.com","tools":"get_me"}}}"""
+            McpServerConfig.parseSettings(invalid)
         }
     }
 

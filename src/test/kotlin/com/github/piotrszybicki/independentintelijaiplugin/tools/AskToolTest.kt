@@ -8,11 +8,12 @@ class AskToolTest {
     @Test
     fun `returns the selected answer and passes the question and choices to the user`() {
         val input = JsonParser.parseString("""{"question":"Which?","answers":["One","Two"]}""").asJsonObject
-        val result = ask(input) { question, answers ->
-            assertEquals("Which?", question)
-            assertEquals(listOf("One", "Two"), answers)
-            answers[1]
-        }
+        val result =
+            ask(input) { question, answers ->
+                assertEquals("Which?", question)
+                assertEquals(listOf("One", "Two"), answers)
+                answers[1]
+            }
         assertEquals("Two", result)
     }
 
@@ -21,7 +22,10 @@ class AskToolTest {
         val input = JsonParser.parseString("""{"question":"Which?","answers":["One"]}""").asJsonObject
         assertEquals("The user cancelled without answering.", ask(input) { _, _ -> null })
         input.add("answers", JsonParser.parseString("[1]"))
-        assertEquals("Error: 'answers' must be a non-empty array of non-empty strings", ask(input) { _, _ -> error("unexpected") })
+        assertEquals(
+            "Error: 'answers' must be a non-empty array of non-empty strings",
+            ask(input) { _, _ -> error("unexpected") },
+        )
     }
 
     @Test

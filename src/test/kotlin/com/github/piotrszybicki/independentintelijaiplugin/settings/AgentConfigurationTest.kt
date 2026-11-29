@@ -9,15 +9,19 @@ import org.junit.Test
 class AgentConfigurationTest {
     @Test
     fun `uses provider schema and rejects old field names`() {
-        val provider = AgentConfiguration.parseAll(
-            """{"providers":[{"name":"Example","default-model":"second","models":["first","second"],"url":"https://x/v1/responses"}]}""",
-        ).single()
+        val provider =
+            AgentConfiguration
+                .parseAll(
+                    """{"providers":[{"name":"Example","default-model":"second",
+                       "models":["first","second"],"url":"https://x/v1/responses"}]}""",
+                ).single()
         assertEquals("second", provider.model)
         assertThrows(AgentConfigurationException::class.java) {
             AgentConfiguration.parseAll("""{"configurations":[]}""")
         }
         assertThrows(AgentConfigurationException::class.java) {
-            AgentConfiguration.parseAll("""{"providers":[{"name":"Example","model":"old","models":["new"],"url":"https://x"}]}""")
+            val old = """{"providers":[{"name":"Example","model":"old","models":["new"],"url":"https://x"}]}"""
+            AgentConfiguration.parseAll(old)
         }
     }
 
