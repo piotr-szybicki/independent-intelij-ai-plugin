@@ -54,13 +54,17 @@ internal fun ask(
     choose: (String, List<String>) -> String?,
 ): String {
     val question = input.get("question")
-    if (question == null || !question.isJsonPrimitive || !question.asJsonPrimitive.isString ||
+    if (question == null ||
+        !question.isJsonPrimitive ||
+        !question.asJsonPrimitive.isString ||
         question.asString.isBlank()
     ) {
         return "Error: 'question' must be a non-empty string"
     }
     val answers = input.get("answers")
-    if (answers == null || !answers.isJsonArray || answers.asJsonArray.size() == 0 ||
+    if (answers == null ||
+        !answers.isJsonArray ||
+        answers.asJsonArray.size() == 0 ||
         answers.asJsonArray.any { !it.isJsonPrimitive || !it.asJsonPrimitive.isString || it.asString.isBlank() }
     ) {
         return "Error: 'answers' must be a non-empty array of non-empty strings"
