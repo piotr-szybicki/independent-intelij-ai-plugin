@@ -10,7 +10,7 @@ import com.intellij.openapi.util.text.StringUtil
 class AgentConfigurationStartup : ProjectActivity {
     override suspend fun execute(project: Project) {
         val configurations = AgentConfigurations.getInstance(project)
-        configurations.unavailableReason?.let { reason ->
+        (configurations.unavailableReason ?: ProjectSystemPrompt.unavailableReason(project))?.let { reason ->
             LOG.warn("AICodingAgent is not starting: $reason")
             NotificationGroupManager
                 .getInstance()
@@ -18,8 +18,7 @@ class AgentConfigurationStartup : ProjectActivity {
                 .createNotification(
                     "AICodingAgent is not available",
                     StringUtil.escapeXmlEntities(reason) + "<br/><br/>" +
-                        "Create a JSON configuration file with a <code>configurations</code> array, set " +
-                        "<code>${AgentConfiguration.PATH_ENV_VAR}</code> to its absolute path, then restart the IDE.",
+                        "Fix the problem above, then reopen the project.",
                     NotificationType.ERROR,
                 ).notify(project)
             return
