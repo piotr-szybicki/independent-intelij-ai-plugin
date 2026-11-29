@@ -54,10 +54,14 @@ class McpService(
     }
 
     @Synchronized
-    fun configuredDefaultTools(): List<String> = current().flatMap { connection ->
-        val configured = connection.configuredTools ?: return@flatMap emptyList()
-        connection.tools.filterIsInstance<McpTool>().filter { it.toolName in configured }.map { it.name }
-    }
+    fun configuredDefaultTools(): List<String> =
+        current().flatMap { connection ->
+            val configured = connection.configuredTools ?: return@flatMap emptyList()
+            connection.tools
+                .filterIsInstance<McpTool>()
+                .filter { it.toolName in configured }
+                .map { it.name }
+        }
 
     /** Every tool every connected server offers, before the settings page's selection narrows it. */
     @Synchronized

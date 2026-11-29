@@ -17,40 +17,60 @@ internal class QuestionRow(
 ) : ChatRow(BorderLayout()) {
     private val body = HtmlTextPane()
     private val custom = JTextField().apply { name = "question.customAnswer" }
-    private val controls = JPanel(VerticalLayout(JBUI.scale(6), VerticalLayout.FILL)).apply {
-        name = "question.controls"
-        isOpaque = false
-    }
-    private val result = JBLabel().apply { font = JBFont.small(); foreground = ChatColors.muted }
+    private val controls =
+        JPanel(VerticalLayout(JBUI.scale(6), VerticalLayout.FILL)).apply {
+            name = "question.controls"
+            isOpaque = false
+        }
+    private val result =
+        JBLabel().apply {
+            font = JBFont.small()
+            foreground = ChatColors.muted
+        }
 
     init {
         body.setHtml("<b>" + escape(question).replace("\n", "<br>") + "</b>")
         if (onAnswer != null) {
             answers.forEachIndexed { index, answer ->
-                controls.add(JButton(answer).apply { name = "question.choice.$index"; addActionListener { submit(answer) } })
+                controls.add(
+                    JButton(answer).apply {
+                        name = "question.choice.$index"
+                        addActionListener { submit(answer) }
+                    },
+                )
             }
             val send = JButton("Send").apply { name = "question.send" }
-            val inputRow = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
-                isOpaque = false
-                add(custom, BorderLayout.CENTER)
-                add(send, BorderLayout.EAST)
-            }
+            val inputRow =
+                JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+                    isOpaque = false
+                    add(custom, BorderLayout.CENTER)
+                    add(send, BorderLayout.EAST)
+                }
             custom.putClientProperty("JTextField.placeholderText", "Or type your own answer")
             custom.addActionListener { submitCustom() }
             send.addActionListener { submitCustom() }
             controls.add(inputRow)
         }
-        val stack = JPanel(VerticalLayout(JBUI.scale(10), VerticalLayout.FILL)).apply {
-            isOpaque = false
-            add(JBLabel("QUESTION").apply { font = JBFont.small().asBold(); foreground = ChatColors.accent })
-            add(body)
-            add(controls)
-            add(result)
-        }
-        add(RoundedPanel(BorderLayout(), fill = { ChatColors.card }, stroke = { ChatColors.cardBorder }).apply {
-            border = JBUI.Borders.empty(JBUI.scale(12))
-            add(stack, BorderLayout.CENTER)
-        }, BorderLayout.CENTER)
+        val stack =
+            JPanel(VerticalLayout(JBUI.scale(10), VerticalLayout.FILL)).apply {
+                isOpaque = false
+                add(
+                    JBLabel("QUESTION").apply {
+                        font = JBFont.small().asBold()
+                        foreground = ChatColors.accent
+                    },
+                )
+                add(body)
+                add(controls)
+                add(result)
+            }
+        add(
+            RoundedPanel(BorderLayout(), fill = { ChatColors.card }, stroke = { ChatColors.cardBorder }).apply {
+                border = JBUI.Borders.empty(JBUI.scale(12))
+                add(stack, BorderLayout.CENTER)
+            },
+            BorderLayout.CENTER,
+        )
         if (onAnswer == null) settle(savedAnswer)
     }
 

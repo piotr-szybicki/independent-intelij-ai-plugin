@@ -5,21 +5,36 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.intellij.openapi.project.Project
 
-class AskTool(@Suppress("UNUSED_PARAMETER") project: Project) : AICodingAgentTool {
+class AskTool(
+    @Suppress("UNUSED_PARAMETER") project: Project,
+) : AICodingAgentTool {
     override val name = "ask"
     override val description = "Ask the user a question and wait for a suggested or custom answer."
-    override val inputSchema = JsonObject().apply {
-        addProperty("type", "object")
-        add("properties", JsonObject().apply {
-            add("question", JsonObject().apply { addProperty("type", "string") })
-            add("answers", JsonObject().apply {
-                addProperty("type", "array")
-                addProperty("minItems", 1)
-                add("items", JsonObject().apply { addProperty("type", "string") })
-            })
-        })
-        add("required", JsonArray().apply { add("question"); add("answers") })
-    }
+    override val inputSchema =
+        JsonObject().apply {
+            addProperty("type", "object")
+            add(
+                "properties",
+                JsonObject().apply {
+                    add("question", JsonObject().apply { addProperty("type", "string") })
+                    add(
+                        "answers",
+                        JsonObject().apply {
+                            addProperty("type", "array")
+                            addProperty("minItems", 1)
+                            add("items", JsonObject().apply { addProperty("type", "string") })
+                        },
+                    )
+                },
+            )
+            add(
+                "required",
+                JsonArray().apply {
+                    add("question")
+                    add("answers")
+                },
+            )
+        }
 
     @Volatile
     private var presenter: ((String, List<String>) -> String?)? = null
@@ -34,9 +49,14 @@ class AskTool(@Suppress("UNUSED_PARAMETER") project: Project) : AICodingAgentToo
     }
 }
 
-internal fun ask(input: JsonObject, choose: (String, List<String>) -> String?): String {
+internal fun ask(
+    input: JsonObject,
+    choose: (String, List<String>) -> String?,
+): String {
     val question = input.get("question")
-    if (question == null || !question.isJsonPrimitive || !question.asJsonPrimitive.isString || question.asString.isBlank()) {
+    if (question == null || !question.isJsonPrimitive || !question.asJsonPrimitive.isString ||
+        question.asString.isBlank()
+    ) {
         return "Error: 'question' must be a non-empty string"
     }
     val answers = input.get("answers")

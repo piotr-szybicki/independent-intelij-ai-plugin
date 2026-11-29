@@ -37,14 +37,14 @@ import com.github.piotrszybicki.independentintelijaiplugin.settings.Conversation
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillCatalog
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillDefinition
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillPath
-import com.github.piotrszybicki.independentintelijaiplugin.tools.ProjectEnvironment
 import com.github.piotrszybicki.independentintelijaiplugin.tools.AskTool
+import com.github.piotrszybicki.independentintelijaiplugin.tools.ProjectEnvironment
 import com.github.piotrszybicki.independentintelijaiplugin.tools.RunShellCommandTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.SummarizeTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.ToolCatalog
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import com.google.gson.JsonArray
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -72,8 +72,8 @@ import java.awt.event.KeyAdapter
 import java.awt.event.KeyEvent
 import java.nio.file.Path
 import java.util.Locale
-import java.util.concurrent.Future
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.BorderFactory
 import javax.swing.JButton
@@ -362,7 +362,10 @@ class ChatToolWindowFactory : ToolWindowFactory {
         private var cancelQuestion: (() -> Unit)? = null
         private var pendingQuestion: CompletableFuture<String?>? = null
 
-        private fun presentQuestion(question: String, answers: List<String>): String? {
+        private fun presentQuestion(
+            question: String,
+            answers: List<String>,
+        ): String? {
             val result = CompletableFuture<String?>()
             val questionChatId = chatId
             ApplicationManager.getApplication().invokeLater({
@@ -371,14 +374,15 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 val index = rows.size
                 rows += StoredRow(StoredRow.QUESTION, text = question, details = choices)
                 pendingQuestion = result
-                val questionRow = transcript.addQuestion(question, answers, onAnswer = { answer ->
-                    if (result.complete(answer)) {
-                        rows[index] = rows[index].copy(summary = answer)
-                        cancelQuestion = null
-                        pendingQuestion = null
-                        saveCurrentChat(active = true)
-                    }
-                })
+                val questionRow =
+                    transcript.addQuestion(question, answers, onAnswer = { answer ->
+                        if (result.complete(answer)) {
+                            rows[index] = rows[index].copy(summary = answer)
+                            cancelQuestion = null
+                            pendingQuestion = null
+                            saveCurrentChat(active = true)
+                        }
+                    })
                 cancelQuestion = {
                     if (result.complete(null) || result.getNow(null) == null) {
                         questionRow.settle(null)
@@ -1011,7 +1015,9 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 }
                 StoredRow.ASSISTANT -> transcript.addAssistantMessage(row.text)
                 StoredRow.QUESTION -> {
-                    val choices = runCatching { JsonParser.parseString(row.details).asJsonArray.map { it.asString } }.getOrDefault(emptyList())
+                    val choices =
+                        runCatching { JsonParser.parseString(row.details).asJsonArray.map { it.asString } }
+                            .getOrDefault(emptyList())
                     transcript.addQuestion(row.text, choices, row.summary.takeIf { it.isNotEmpty() })
                 }
                 StoredRow.TOOL ->
