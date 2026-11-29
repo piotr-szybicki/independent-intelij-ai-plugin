@@ -54,8 +54,7 @@ class SummarizeTool(
             "own arguments in \"input\", exactly as you would when calling it directly. Reach for " +
             "this when the call is worth making but its output is long and only its gist matters " +
             "-- a build or test run, a wide search, a log. Do not use it for anything you need " +
-            "word for word, such as code you are about to edit: the summary is all you get back, " +
-            "and the original is not kept for you. The user still sees the full output in the IDE."
+            "word for word"
 
     override val inputSchema: JsonObject =
         JsonObject().apply {

@@ -10,6 +10,7 @@ class AICodingAgent(
     private val tools: () -> List<AICodingAgentTool>,
     private val environment: () -> String = { "" },
     private val skills: () -> String = { "" },
+    private val prompt: () -> String = { "" },
 ) {
     enum class ToolOutcome { OK, FAILED, CANCELLED, TOO_LARGE }
 
@@ -73,25 +74,6 @@ class AICodingAgent(
     }
 
     companion object {
-        private val SYSTEM_PROMPT =
-            """
-            You are a coding assistant inside InteliJ IDE.
-
-            Do the work in the turn you announce it in. If you say you are about to read, edit, run
-            or check something, the tool call for it belongs in that same turn -- never end a turn
-            on a statement of intent about work you have not done. When something takes several
-            steps, take the first one now instead of describing the plan and stopping.
-
-            Outline before you read. For a source class, call get_class_sturcture; for other files, call get_file_structure
-            first and read only the ranges you need to understand the structure. Each declaration comes back with the
-            span it covers -- start-end for anything spanning several lines, a single number
-            when it fits on one -- and that range is what read_project_file and edit_file_lines
-            take, so a method can be read on its own. Read a file whole only when the outline
-            shows it is small, or when what you need is code the outline does not name.
-
-            Use summary tool each time you want to run a build a longer output. 
-            """.trimIndent()
-
         const val MAX_TOKENS_CEILING = 12_000
 
         private const val SUMMARY_MAX_TOKENS = 4_000
@@ -120,13 +102,9 @@ class AICodingAgent(
                 "up from any text you had already written -- do not repeat that text."
     }
 
-    private val basePrompt: String by lazy {
-        val facts = runCatching { environment() }.getOrDefault("").trim()
-        if (facts.isEmpty()) SYSTEM_PROMPT else "$SYSTEM_PROMPT\n\n$facts"
-    }
-
     private fun systemPrompt(agentPrompt: String): String {
-        val parts = mutableListOf(basePrompt)
+        val parts = mutableListOf(prompt())
+        runCatching { environment() }.getOrDefault("").trim().takeIf { it.isNotEmpty() }?.let { parts.add(it) }
         agentPrompt.trim().takeIf { it.isNotEmpty() }?.let { parts.add(it) }
         runCatching { skills() }
             .getOrDefault("")

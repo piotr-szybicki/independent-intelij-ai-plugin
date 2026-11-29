@@ -41,6 +41,14 @@ variable exported in your shell profile.
 
 ### Running it
 
+Place an `AGENT.MD` file in the root of each opened project. Its contents are used as the
+assistant's system prompt. The chat cannot start if the file is missing or unreadable; changes
+to the file take effect on the next request.
+Use `${env:NAME}` in `AGENT.MD` to insert an environment variable from the IDE process, and
+`${sys:property.name}` to insert a JVM system property. For example, `${sys:os.name}` and
+`${sys:os.version}` provide the operating system name and version. Missing values leave their
+placeholders unchanged. Only reference values you intend to send to the model.
+
 `runIde` starts a separate sandbox IDE with the plugin installed. It does not touch your day-to-day
 IDE or its settings.
 

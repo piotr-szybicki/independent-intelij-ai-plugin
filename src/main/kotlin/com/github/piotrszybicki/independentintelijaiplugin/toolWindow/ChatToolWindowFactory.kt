@@ -32,13 +32,13 @@ import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpTool
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AICodingAgentSettingsConfigurable
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AICodingAgentSettingsState
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfiguration
+import com.github.piotrszybicki.independentintelijaiplugin.settings.ProjectSystemPrompt
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfigurations
 import com.github.piotrszybicki.independentintelijaiplugin.settings.ConversationTools
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillCatalog
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillDefinition
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillPath
 import com.github.piotrszybicki.independentintelijaiplugin.tools.AskTool
-import com.github.piotrszybicki.independentintelijaiplugin.tools.ProjectEnvironment
 import com.github.piotrszybicki.independentintelijaiplugin.tools.RunShellCommandTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.SummarizeTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.ToolCatalog
@@ -126,7 +126,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
         project: Project,
         toolWindow: ToolWindow,
     ) {
-        AgentConfigurations.getInstance(project).unavailableReason?.let { reason ->
+        (AgentConfigurations.getInstance(project).unavailableReason ?: ProjectSystemPrompt.unavailableReason(project))?.let { reason ->
             val content = ContentFactory.getInstance().createContent(unavailablePanel(reason), null, false)
             toolWindow.contentManager.addContent(content)
             return
@@ -160,10 +160,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 JBLabel(
                     "<html><b>AICodingAgent needs configuration.</b><br/><br/>" +
                         StringUtil.escapeXmlEntities(reason) + "<br/><br/>" +
-                        "<b>To configure it:</b><br/>" +
-                        "1. Create a JSON configuration file with a <code>configurations</code> array.<br/>" +
-                        "2. Set <code>${AgentConfiguration.PATH_ENV_VAR}</code> to that file's absolute path.<br/>" +
-                        "3. Restart the IDE.</html>",
+                        "Fix the problem above, then reopen the project.</html>",
                 ).apply { verticalAlignment = SwingConstants.TOP },
                 BorderLayout.CENTER,
             )
@@ -344,11 +341,8 @@ class ChatToolWindowFactory : ToolWindowFactory {
         private val agent =
             AICodingAgent(
                 tools = { agentTools() },
-                environment = {
-                    listOf(ProjectEnvironment.describe(project), agentRosterPrompt())
-                        .filter { it.isNotBlank() }
-                        .joinToString("\n\n")
-                },
+                prompt = { ProjectSystemPrompt.read(project) },
+                environment = { agentRosterPrompt() },
                 skills = { SkillCatalog.describe(project, conversationTools.activeSkills) },
             )
 
