@@ -27,16 +27,16 @@ context window. Use `get_file_problems` for read-only diagnostics; `apply_quick_
 
 The archive lands in `build/distributions/`, named from `rootProject.name` in
 [settings.gradle.kts](./settings.gradle.kts) and `version` in [gradle.properties](./gradle.properties)
-- currently:
+— currently:
 
 ```
 build/distributions/IntelliJ Platform Plugin Template-0.0.1.zip
 ```
 
-Install that file into a real IDE with <kbd>Settings</kbd> > <kbd>Plugins</kbd> > <kbd>??</kbd> >
-<kbd>Install Plugin from Disk.</kbd>, then restart. Remember the IDE only picks up
+Install that file into a real IDE with <kbd>Settings</kbd> > <kbd>Plugins</kbd> > <kbd>⚙️</kbd> >
+<kbd>Install Plugin from Disk…</kbd>, then restart. Remember the IDE only picks up
 `INTELIJ_AI_SETTINGS`, so set them as user environment
-variables rather than in a shell - an IDE launched from a desktop shortcut or Toolbox will not see a
+variables rather than in a shell — an IDE launched from a desktop shortcut or Toolbox will not see a
 variable exported in your shell profile.
 
 ### Running it
