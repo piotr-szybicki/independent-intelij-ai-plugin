@@ -3,6 +3,7 @@ package com.github.piotrszybicki.independentintelijaiplugin.settings
 import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpServerConfig
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.ValidationInfo
+import com.intellij.ui.dsl.builder.panel
 import java.awt.BorderLayout
 import java.net.URI
 import javax.swing.JButton
@@ -12,7 +13,6 @@ import javax.swing.JScrollPane
 import javax.swing.JTable
 import javax.swing.JTextField
 import javax.swing.table.DefaultTableModel
-import com.intellij.ui.dsl.builder.panel
 
 class AddMcpServerDialog : DialogWrapper(true) {
     private val serverName = JTextField(30)
@@ -25,21 +25,38 @@ class AddMcpServerDialog : DialogWrapper(true) {
         init()
     }
 
-    override fun createCenterPanel(): JComponent = panel {
-        row("Name:") { cell(serverName) }
-        row("HTTP address:") { cell(address) }
-        row("Headers (optional):") {
-            cell(JPanel(BorderLayout()).apply {
-                add(JScrollPane(table).apply { preferredSize = java.awt.Dimension(400, 120) }, BorderLayout.CENTER)
-                add(JPanel().apply {
-                    add(JButton("Add header").apply { addActionListener { headers.addRow(arrayOf("", "")) } })
-                    add(JButton("Remove header").apply { addActionListener {
-                        if (table.selectedRow >= 0) headers.removeRow(table.selectedRow)
-                    } })
-                }, BorderLayout.SOUTH)
-            })
+    override fun createCenterPanel(): JComponent =
+        panel {
+            row("Name:") { cell(serverName) }
+            row("HTTP address:") { cell(address) }
+            row("Headers (optional):") {
+                cell(
+                    JPanel(BorderLayout()).apply {
+                        add(
+                            JScrollPane(table).apply { preferredSize = java.awt.Dimension(400, 120) },
+                            BorderLayout.CENTER,
+                        )
+                        add(
+                            JPanel().apply {
+                                add(
+                                    JButton("Add header").apply {
+                                        addActionListener { headers.addRow(arrayOf("", "")) }
+                                    },
+                                )
+                                add(
+                                    JButton("Remove header").apply {
+                                        addActionListener {
+                                            if (table.selectedRow >= 0) headers.removeRow(table.selectedRow)
+                                        }
+                                    },
+                                )
+                            },
+                            BorderLayout.SOUTH,
+                        )
+                    },
+                )
+            }
         }
-    }
 
     override fun doValidate(): ValidationInfo? {
         if (serverName.text.isBlank()) return ValidationInfo("Enter a server name.", serverName)
@@ -55,11 +72,13 @@ class AddMcpServerDialog : DialogWrapper(true) {
         return null
     }
 
-    fun configuration(): McpServerConfig = McpServerConfig(
-        name = serverName.text.trim(),
-        url = address.text.trim(),
-        headers = (0 until headers.rowCount).associate {
-            headers.getValueAt(it, 0).toString().trim() to headers.getValueAt(it, 1).toString()
-        },
-    )
+    fun configuration(): McpServerConfig =
+        McpServerConfig(
+            name = serverName.text.trim(),
+            url = address.text.trim(),
+            headers =
+                (0 until headers.rowCount).associate {
+                    headers.getValueAt(it, 0).toString().trim() to headers.getValueAt(it, 1).toString()
+                },
+        )
 }

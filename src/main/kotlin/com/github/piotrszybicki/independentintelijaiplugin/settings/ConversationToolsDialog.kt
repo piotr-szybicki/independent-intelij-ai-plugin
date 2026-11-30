@@ -37,11 +37,13 @@ class ConversationToolsDialog(
     private val inherited: ConversationTools,
     canDelegate: Boolean = false,
 ) : DialogWrapper(project) {
-    private val entries = ToolCatalog.entries + if (canDelegate) {
-        listOf(ToolCatalog.Entry("delegate_to_agent", ToolCategory.SUPPORT, true) { error("UI only") })
-    } else {
-        emptyList()
-    }
+    private val entries =
+        ToolCatalog.entries +
+            if (canDelegate) {
+                listOf(ToolCatalog.Entry("delegate_to_agent", ToolCategory.SUPPORT, true) { error("UI only") })
+            } else {
+                emptyList()
+            }
     private val start = if (initial.overridden) initial else inherited
 
     private val customBox = JBCheckBox("Use a tool set chosen for this chat only", initial.overridden)

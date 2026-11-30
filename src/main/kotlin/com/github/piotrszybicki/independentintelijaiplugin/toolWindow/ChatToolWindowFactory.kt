@@ -213,7 +213,11 @@ class ChatToolWindowFactory : ToolWindowFactory {
                     selectAgentTools(defaults)
                 }
             val tracked = ChangeTrackingTool.wrapAll(selected, session)
-            val configuredTools = AgentConfigurations.getInstance(project).conversationDefaults().defaults.tools
+            val configuredTools =
+                AgentConfigurations
+                    .getInstance(project)
+                    .conversationDefaults()
+                    .defaults.tools
             if (!conversationTools.allowsDelegation(configuredTools, activeAgent != null)) return tracked
             return tracked +
                 DelegateToAgentTool(
@@ -277,16 +281,20 @@ class ChatToolWindowFactory : ToolWindowFactory {
             val selected = selectAgentTools(defaults).map { it.name }
             val builtInNames = builtInTools.mapTo(mutableSetOf()) { it.name }
             return ConversationTools(
-                tools = selected.filter { it in builtInNames } +
-                    if (ConversationTools.INHERIT.allowsDelegation(
-                            AgentConfigurations.getInstance(project).conversationDefaults().defaults.tools,
-                            activeAgent != null,
-                        )
-                    ) {
-                        listOf("delegate_to_agent")
-                    } else {
-                        emptyList()
-                    },
+                tools =
+                    selected.filter { it in builtInNames } +
+                        if (ConversationTools.INHERIT.allowsDelegation(
+                                AgentConfigurations
+                                    .getInstance(project)
+                                    .conversationDefaults()
+                                    .defaults.tools,
+                                activeAgent != null,
+                            )
+                        ) {
+                            listOf("delegate_to_agent")
+                        } else {
+                            emptyList()
+                        },
                 mcpTools = selected.filter { it !in builtInNames },
             )
         }
