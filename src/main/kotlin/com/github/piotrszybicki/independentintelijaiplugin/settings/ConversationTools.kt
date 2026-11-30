@@ -64,3 +64,14 @@ data class ConversationTools(
         val INHERIT = ConversationTools()
     }
 }
+
+fun ConversationTools.allowsDelegation(
+    defaultTools: List<String>?,
+    isSpecialist: Boolean,
+): Boolean =
+    !isSpecialist &&
+        if (overridden) {
+            "delegate_to_agent" in toolNames
+        } else {
+            defaultTools == null || "delegate_to_agent" in defaultTools
+        }
