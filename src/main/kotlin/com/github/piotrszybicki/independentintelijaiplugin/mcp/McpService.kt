@@ -27,6 +27,7 @@ class McpService(
         val client: McpClient?,
         val tools: List<AICodingAgentTool>,
         val status: ServerStatus,
+        val configuredTools: List<String>? = null,
     )
 
     private var connections: List<Connection>? = null
@@ -51,6 +52,16 @@ class McpService(
         val enabled = selection.enabled(defaultNames)
         return current().flatMap { it.tools }.filter { it.name in enabled }
     }
+
+    @Synchronized
+    fun configuredDefaultTools(): List<String> =
+        current().flatMap { connection ->
+            val configured = connection.configuredTools ?: return@flatMap emptyList()
+            connection.tools
+                .filterIsInstance<McpTool>()
+                .filter { it.toolName in configured }
+                .map { it.name }
+        }
 
     /** Every tool every connected server offers, before the settings page's selection narrows it. */
     @Synchronized
@@ -113,7 +124,7 @@ class McpService(
                         )
                     }
                 LOG.info("MCP server '${config.name}' (${client.serverInfo}) offers ${tools.size} tools")
-                Connection(client, tools, ServerStatus(config.name, config.target, tools.size, null))
+                Connection(client, tools, ServerStatus(config.name, config.target, tools.size, null), config.tools)
             } catch (e: Exception) {
                 LOG.info("MCP server '${config.name}' did not connect: ${e.message}")
                 runCatching { client.close() }

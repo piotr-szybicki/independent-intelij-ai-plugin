@@ -8,15 +8,32 @@ import org.junit.Test
 class McpSettingsTest {
     @Test
     fun `reads editable tool list and distinguishes absent from empty`() {
-        val servers = McpServerConfig.parseSettings(
-            """{"mcpServers":{"one":{"url":"https://example.com","tools":["read", "write"]},
+        val servers =
+            McpServerConfig.parseSettings(
+                """{"mcpServers":{"one":{"url":"https://example.com","tools":["read", "write"]},
                 "two":{"url":"https://example.com","tools":[]},"three":{"url":"https://example.com"}}}""",
-        )
+            )
         assertEquals(listOf("read", "write"), servers[0].tools)
         assertEquals(emptyList<String>(), servers[1].tools)
         assertEquals(null, servers[2].tools)
         assertThrows(McpConfigException::class.java) {
             McpServerConfig.parseSettings("""{"mcpServers":{"one":{"url":"https://example.com","tools":[1]}}}""")
+        }
+    }
+
+    @Test
+    fun `reads configured server tool selection`() {
+        val config =
+            McpServerConfig
+                .parseSettings(
+                    """{"mcpServers":{"github":{"url":"https://example.com/mcp","tools":["get_me","get_commit"]}}}""",
+                ).single()
+        assertEquals(listOf("get_me", "get_commit"), config.tools)
+        val empty = """{"mcpServers":{"github":{"url":"https://example.com","tools":[]}}}"""
+        assertEquals(emptyList<String>(), McpServerConfig.parseSettings(empty).single().tools)
+        assertThrows(McpConfigException::class.java) {
+            val invalid = """{"mcpServers":{"github":{"url":"https://example.com","tools":"get_me"}}}"""
+            McpServerConfig.parseSettings(invalid)
         }
     }
 

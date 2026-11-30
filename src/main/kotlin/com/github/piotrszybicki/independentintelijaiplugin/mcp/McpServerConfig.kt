@@ -115,12 +115,15 @@ data class McpServerConfig(
                 env = stringMap(name, entry, "env"),
                 url = url,
                 headers = stringMap(name, entry, "headers"),
-                tools = entry.get("tools")?.let { value ->
-                    if (!value.isJsonArray || value.asJsonArray.any { !it.isJsonPrimitive || !it.asJsonPrimitive.isString }) {
-                        throw McpConfigException("\"$name\".tools must be an array of tool names")
-                    }
-                    value.asJsonArray.map { it.asString }
-                },
+                tools =
+                    entry.get("tools")?.let { value ->
+                        if (!value.isJsonArray ||
+                            value.asJsonArray.any { !it.isJsonPrimitive || !it.asJsonPrimitive.isString }
+                        ) {
+                            throw McpConfigException("\"$name\".tools must be an array of tool names")
+                        }
+                        value.asJsonArray.map { it.asString }.distinct()
+                    },
                 enabled = enabled,
                 timeoutSeconds = (entry.get("timeoutSeconds")?.asInt ?: DEFAULT_TIMEOUT_SECONDS).coerceIn(1, 600),
             )

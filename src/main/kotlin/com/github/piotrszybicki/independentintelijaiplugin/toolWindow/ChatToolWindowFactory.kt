@@ -31,17 +31,19 @@ import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpService
 import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpTool
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AICodingAgentSettingsConfigurable
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AICodingAgentSettingsState
-import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfiguration
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfigurations
 import com.github.piotrszybicki.independentintelijaiplugin.settings.ConversationTools
+import com.github.piotrszybicki.independentintelijaiplugin.settings.ProjectSystemPrompt
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillCatalog
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillDefinition
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillPath
-import com.github.piotrszybicki.independentintelijaiplugin.tools.ProjectEnvironment
+import com.github.piotrszybicki.independentintelijaiplugin.tools.AskTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.RunShellCommandTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.SummarizeTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.ToolCatalog
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -69,6 +71,7 @@ import java.awt.event.KeyAdapter
 import java.awt.event.KeyEvent
 import java.nio.file.Path
 import java.util.Locale
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.BorderFactory
@@ -122,7 +125,9 @@ class ChatToolWindowFactory : ToolWindowFactory {
         project: Project,
         toolWindow: ToolWindow,
     ) {
-        AgentConfigurations.getInstance(project).unavailableReason?.let { reason ->
+        val unavailableReason =
+            AgentConfigurations.getInstance(project).unavailableReason ?: ProjectSystemPrompt.unavailableReason(project)
+        unavailableReason?.let { reason ->
             val content = ContentFactory.getInstance().createContent(unavailablePanel(reason), null, false)
             toolWindow.contentManager.addContent(content)
             return
@@ -156,10 +161,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 JBLabel(
                     "<html><b>AICodingAgent needs configuration.</b><br/><br/>" +
                         StringUtil.escapeXmlEntities(reason) + "<br/><br/>" +
-                        "<b>To configure it:</b><br/>" +
-                        "1. Create a JSON configuration file with a <code>configurations</code> array.<br/>" +
-                        "2. Set <code>${AgentConfiguration.PATH_ENV_VAR}</code> to that file's absolute path.<br/>" +
-                        "3. Restart the IDE.</html>",
+                        "Fix the problem above, then reopen the project.</html>",
                 ).apply { verticalAlignment = SwingConstants.TOP },
                 BorderLayout.CENTER,
             )
@@ -189,6 +191,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
         private val builtInTools = ToolCatalog.buildAll(project)
         private val shellTool = builtInTools.filterIsInstance<RunShellCommandTool>().firstOrNull()
         private val summarizeTool = builtInTools.filterIsInstance<SummarizeTool>().firstOrNull()
+        private val askTool = builtInTools.filterIsInstance<AskTool>().firstOrNull()
         private val log = Logger.getInstance(ChatToolWindowFactory::class.java)
 
         private var activeAgent: AgentDefinition? = null
@@ -249,7 +252,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
                     ?.toSet()
                     ?.let { names -> builtInTools.filter { it.name in names } }
                     ?: ToolCatalog.enabledIn(builtInTools)
-            val enabledMcp = mcp.enabledTools(defaults.mcpTools.orEmpty())
+            val enabledMcp = mcp.enabledTools(defaults.mcpTools ?: mcp.configuredDefaultTools())
             return DefaultTools(builtInTools + mcpTools, enabledBuiltIn + enabledMcp)
         }
 
@@ -334,7 +337,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
         private val agent =
             AICodingAgent(
                 tools = { agentTools() },
-                environment = { ProjectEnvironment.describe(project) },
+                prompt = { ProjectSystemPrompt.read(project) },
                 skills = { SkillCatalog.describe(project, conversationTools.activeSkills) },
             )
 
@@ -344,6 +347,52 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 onCancel = { cancelTurn() },
                 onContinue = { continueTurn() },
             )
+
+        private var cancelQuestion: (() -> Unit)? = null
+        private var pendingQuestion: CompletableFuture<String?>? = null
+
+        private fun presentQuestion(
+            question: String,
+            answers: List<String>,
+        ): String? {
+            val result = CompletableFuture<String?>()
+            val questionChatId = chatId
+            ApplicationManager.getApplication().invokeLater({
+                if (result.isDone || cancelled.get() || chatId != questionChatId) return@invokeLater
+                val choices = JsonArray().apply { answers.forEach { add(it) } }.toString()
+                val index = rows.size
+                rows += StoredRow(StoredRow.QUESTION, text = question, details = choices)
+                pendingQuestion = result
+                val questionRow =
+                    transcript.addQuestion(question, answers, onAnswer = { answer ->
+                        if (result.complete(answer)) {
+                            rows[index] = rows[index].copy(summary = answer)
+                            cancelQuestion = null
+                            pendingQuestion = null
+                            saveCurrentChat(active = true)
+                        }
+                    })
+                cancelQuestion = {
+                    if (result.complete(null) || result.getNow(null) == null) {
+                        questionRow.settle(null)
+                        rows.getOrNull(index)?.let { rows[index] = it.copy(status = StoredRow.CANCELLED) }
+                    }
+                    cancelQuestion = null
+                    pendingQuestion = null
+                }
+                saveCurrentChat(active = true)
+            }, project.disposed)
+            return try {
+                result.get()
+            } catch (e: InterruptedException) {
+                result.complete(null)
+                ApplicationManager.getApplication().invokeLater({
+                    if (pendingQuestion === result) cancelQuestion?.invoke()
+                }, project.disposed)
+                Thread.currentThread().interrupt()
+                null
+            }
+        }
 
         private val cancelled = AtomicBoolean(false)
         private var turn: Future<*>? = null
@@ -583,6 +632,8 @@ class ChatToolWindowFactory : ToolWindowFactory {
         override fun refreshProviderBar() = providerBar.refresh()
 
         override fun dispose() {
+            cancelQuestion?.invoke()
+            turn?.cancel(true)
             panels.remove(project)
             session.removeListener(sessionListener)
             saveCurrentChat(active = true, background = false)
@@ -675,6 +726,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
             id: String = ChatHistoryService.newChatId(),
             createdAt: Long = System.currentTimeMillis(),
         ) {
+            cancelQuestion?.invoke()
             chatId = id
             chatCreatedAt = createdAt
             history.clear()
@@ -951,6 +1003,12 @@ class ChatToolWindowFactory : ToolWindowFactory {
                     transcript.addUserMessage(row.text)
                 }
                 StoredRow.ASSISTANT -> transcript.addAssistantMessage(row.text)
+                StoredRow.QUESTION -> {
+                    val choices =
+                        runCatching { JsonParser.parseString(row.details).asJsonArray.map { it.asString } }
+                            .getOrDefault(emptyList())
+                    transcript.addQuestion(row.text, choices, row.summary.takeIf { it.isNotEmpty() })
+                }
                 StoredRow.TOOL ->
                     transcript.addToolCall(
                         row.requestId.orEmpty(),
@@ -1362,6 +1420,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
             val conversationId = chatId
             val agentPrompt = activeAgent?.prompt.orEmpty()
 
+            askTool?.bind(::presentQuestion)
             summarizeTool?.bind(agentTools(), conversationId, providerBar.configurationName)
 
             cancelled.set(false)
@@ -1573,6 +1632,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
             if (sendButton.isEnabled) return
             if (!cancelled.compareAndSet(false, true)) return
 
+            cancelQuestion?.invoke()
             turn?.cancel(true)
             showError("Stopped. The reply is incomplete.")
             setBusy(false)

@@ -110,9 +110,9 @@ data class AgentConfiguration(
 
         const val DEFAULT_REQUEST_TIMEOUT_SECONDS = 60
 
-        private const val CONFIGURATIONS = "configurations"
+        private const val CONFIGURATIONS = "providers"
         private const val NAME = "name"
-        private const val MODEL = "model"
+        private const val MODEL = "default-model"
         private const val MODELS = "models"
         private const val URL = "url"
         private const val TOKEN = "token"
@@ -225,6 +225,7 @@ data class AgentConfiguration(
             entry: JsonObject,
         ): AgentConfiguration {
             val where = "configuration ${index + 1}"
+            rejectOldModel(entry, where)
             val name = entry.string(NAME).orEmpty().trim()
             if (name.isBlank()) throw AgentConfigurationException("$where has no \"$NAME\"")
 
@@ -317,6 +318,15 @@ data class AgentConfiguration(
                         ?: if (protocol == WireProtocol.ANTHROPIC_MESSAGES) DEFAULT_API_VERSION else "",
                 extraHeaders = customizations?.stringMap(name, EXTRA_HEADERS).orEmpty(),
             )
+        }
+
+        private fun rejectOldModel(
+            entry: JsonObject,
+            where: String,
+        ) {
+            if (entry.has("model")) {
+                throw AgentConfigurationException("$where uses obsolete \"model\"; use \"default-model\"")
+            }
         }
 
         fun render(

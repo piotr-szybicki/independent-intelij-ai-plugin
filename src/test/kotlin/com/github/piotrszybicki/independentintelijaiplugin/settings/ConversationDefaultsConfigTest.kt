@@ -17,8 +17,10 @@ class ConversationDefaultsConfigTest {
         assertTrue(inherited.allowsDelegation(null, false))
         assertFalse(inherited.allowsDelegation(listOf("delegate_to_agent"), true))
         assertFalse(ConversationTools(overridden = true).allowsDelegation(null, false))
-        assertTrue(ConversationTools(overridden = true, tools = listOf("delegate_to_agent"))
-            .allowsDelegation(emptyList(), false))
+        assertTrue(
+            ConversationTools(overridden = true, tools = listOf("delegate_to_agent"))
+                .allowsDelegation(emptyList(), false),
+        )
     }
 
     @Test
