@@ -34,6 +34,7 @@ import com.github.piotrszybicki.independentintelijaiplugin.settings.AICodingAgen
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfigurations
 import com.github.piotrszybicki.independentintelijaiplugin.settings.ConversationTools
 import com.github.piotrszybicki.independentintelijaiplugin.settings.ProjectSystemPrompt
+import com.github.piotrszybicki.independentintelijaiplugin.settings.allowsDelegation
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillCatalog
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillDefinition
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillPath
