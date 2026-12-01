@@ -5,6 +5,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.Project
 import java.util.Locale
 
@@ -90,17 +91,28 @@ class ReadLibraryClassTool(
 
         val candidate =
             when (resolution) {
-                is LibraryClasses.Resolution.NotFound ->
-                    return if (sourcePath != null) {
-                        "No class named \"$name\" matches the selected source_path \"$sourcePath\"."
-                    } else {
-                        "No class named \"$name\" is visible to this project. Check the spelling, and " +
-                            "note this searches the project's libraries and SDK -- a class from a dependency " +
-                            "that is not on the classpath will not be found."
+                is LibraryClasses.Resolution.NotFound -> {
+                    val start = input.get("start_line")?.asInt ?: 1
+                    val end = input.get("end_line")?.asInt
+                    if (start < 1) return "Error: start_line must be 1 or greater"
+                    if (end != null && end < start) {
+                        return "Error: end_line ($end) must not be less than start_line ($start)"
                     }
+                    val error =
+                        if (sourcePath != null) {
+                            "No class named \"$name\" matches the selected source_path \"$sourcePath\"."
+                        } else {
+                            "No class named \"$name\" is visible to this project. Check the spelling, and " +
+                                "note this searches the project's libraries and SDK -- a class from a dependency " +
+                                "that is not on the classpath will not be found."
+                        }
+                    return classNotFoundWithSuggestions(error, name) { simpleName ->
+                        LibrarySuggestions.suggestions(project, simpleName)
+                    }
+                }
 
                 is LibraryClasses.Resolution.Ambiguous ->
-                    return "\"$name\" is ambiguous — ${resolution.candidates.size} classes match:\n" +
+                    return "\"$name\" is ambiguous - ${resolution.candidates.size} classes match:\n" +
                         resolution.candidates.joinToString("\n") { "  ${it.qualifiedName} - ${it.virtualFile.path}" } +
                         "\n\nAsk the user to choose a result using the ask tool, then call read_library_class " +
                         "again with the chosen exact path as source_path."
@@ -141,7 +153,7 @@ class ReadLibraryClassTool(
             }
 
         val header =
-            "${candidate.qualifiedName} — ${candidate.virtualFile.name}, " +
+            "${candidate.qualifiedName} - ${candidate.virtualFile.name}, " +
                 "lines $start-$lastLine of ${range.lineCount}" + provenance(candidate)
         if (body.length <= MAX_CHARS) return "$header\n$body"
 
@@ -154,8 +166,42 @@ class ReadLibraryClassTool(
         if (candidate.fromSources) return "  (source)"
 
         val library = candidate.libraryName?.let { " for $it" }.orEmpty()
-        return "  (decompiled — no sources attached$library; comments and Javadoc are absent, and " +
+        return "  (decompiled - no sources attached$library; comments and Javadoc are absent, and " +
             "parameter names may be synthetic. attach_library_sources can fetch them, with the " +
             "user's approval, if that missing detail actually matters here.)"
     }
+}
+
+internal fun classNotFoundWithSuggestions(
+    error: String,
+    requested: String,
+    search: (String) -> List<LibraryClasses.Suggestion>,
+): String {
+    val simpleName = requested.substringAfterLast('.')
+    val packageName = requested.substringBeforeLast('.', "")
+    val suggestions =
+        try {
+            search(simpleName)
+                .distinctBy { it.qualifiedName to it.sourcePath }
+                .sortedWith(
+                    compareByDescending<LibraryClasses.Suggestion> {
+                        packageName.isNotEmpty() &&
+                            (
+                                it.qualifiedName.substringBeforeLast('.', "") == packageName ||
+                                    it.publicImport?.substringBeforeLast('.', "") == packageName
+                            )
+                    }.thenBy { it.qualifiedName }
+                        .thenBy { it.sourcePath },
+                ).take(5)
+        } catch (e: ProcessCanceledException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    if (suggestions.isEmpty()) return "$error\n\nNo suggestions are available."
+    return error + "\n\nPossible matches:\n" +
+        suggestions.joinToString("\n") { candidate ->
+            "- Qualified name: ${candidate.qualifiedName}\n  Definition source: ${candidate.sourcePath}" +
+                (candidate.publicImport?.let { "\n  Public import: $it" } ?: "")
+        } + "\n\nRetry with the definition source path and class name."
 }

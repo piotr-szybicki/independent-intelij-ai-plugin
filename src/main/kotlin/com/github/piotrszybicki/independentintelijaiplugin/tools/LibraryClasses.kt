@@ -3,6 +3,7 @@ package com.github.piotrszybicki.independentintelijaiplugin.tools
 import com.intellij.navigation.ChooseByNameContributor
 import com.intellij.navigation.NavigationItem
 import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.LibraryOrderEntry
 import com.intellij.openapi.roots.ProjectFileIndex
@@ -18,6 +19,12 @@ import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.usageView.UsageViewLongNameLocation
 
 internal object LibraryClasses {
+    data class Suggestion(
+        val qualifiedName: String,
+        val sourcePath: String,
+        val publicImport: String? = null,
+    )
+
     class Candidate(
         val qualifiedName: String,
         val file: PsiFile,
@@ -83,6 +90,21 @@ internal object LibraryClasses {
             findPythonModules(project, index, trimmed, simpleName, maxCandidates).forEach { candidate ->
                 byPath.putIfAbsent(candidate.virtualFile.path, candidate)
             }
+        }
+
+        if (sourcePath != null && byPath.values.none { matchesSourcePath(it.virtualFile.path, sourcePath) }) {
+            val indexed =
+                try {
+                    LibrarySuggestions.indexedPythonClasses(project, index, simpleName)
+                } catch (e: ProcessCanceledException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            indexed
+                .filter { matchesSourcePath(it.virtualFile.path, sourcePath) }
+                .filter { !qualified || matchesQualifier(it.qualifiedName, trimmed) }
+                .forEach { byPath.putIfAbsent("${it.virtualFile.path}:${it.qualifiedName}", it) }
         }
 
         val candidates =
