@@ -4,6 +4,7 @@ import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodin
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import java.util.Locale
 
@@ -47,6 +48,13 @@ class ReadLibraryClassTool(
                         },
                     )
                     add(
+                        "source_path",
+                        JsonObject().apply {
+                            addProperty("type", "string")
+                            addProperty("description", "Exact path chosen by the user from ambiguous class results.")
+                        },
+                    )
+                    add(
                         "end_line",
                         JsonObject().apply {
                             addProperty("type", "integer")
@@ -66,10 +74,16 @@ class ReadLibraryClassTool(
                 ?.trim()
                 .orEmpty()
         if (name.isEmpty()) return "Error: missing 'name'"
+        val sourcePath =
+            input
+                .get("source_path")
+                ?.asString
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
 
         val resolution =
             try {
-                LibraryClasses.resolve(project, name, MAX_CANDIDATES)
+                LibraryClasses.resolve(project, name, MAX_CANDIDATES, sourcePath)
             } catch (e: Exception) {
                 return "Error: could not look up \"$name\": ${e.message ?: e::class.java.simpleName}"
             }
@@ -77,28 +91,29 @@ class ReadLibraryClassTool(
         val candidate =
             when (resolution) {
                 is LibraryClasses.Resolution.NotFound ->
-                    return "No class named \"$name\" is visible to this project. Check the spelling, and " +
-                        "note this searches the project's libraries and SDK -- a class from a dependency " +
-                        "that is not on the classpath will not be found."
+                    return if (sourcePath != null) {
+                        "No class named \"$name\" matches the selected source_path \"$sourcePath\"."
+                    } else {
+                        "No class named \"$name\" is visible to this project. Check the spelling, and " +
+                            "note this searches the project's libraries and SDK -- a class from a dependency " +
+                            "that is not on the classpath will not be found."
+                    }
 
                 is LibraryClasses.Resolution.Ambiguous ->
                     return "\"$name\" is ambiguous — ${resolution.candidates.size} classes match:\n" +
-                        resolution.candidates.joinToString("\n") { "  ${it.qualifiedName}" } +
-                        "\n\nCall again with the fully qualified name."
+                        resolution.candidates.joinToString("\n") { "  ${it.qualifiedName} - ${it.virtualFile.path}" } +
+                        "\n\nAsk the user to choose a result using the ask tool, then call read_library_class " +
+                        "again with the chosen exact path as source_path."
 
                 is LibraryClasses.Resolution.Found -> resolution.candidate
             }
 
-        if (candidate.inProject) {
-            val path = PsiTargets.relativePath(project, candidate.virtualFile)
-            return "\"${candidate.qualifiedName}\" is part of this project, not a library. Use " +
-                "read_project_file on $path -- it reads the in-memory version, so it sees edits " +
-                "made this session that this tool would not."
-        }
-
         val text =
             try {
-                ReadAction.computeBlocking<String, RuntimeException> { candidate.file.text.orEmpty() }
+                ReadAction.computeBlocking<String, RuntimeException> {
+                    FileDocumentManager.getInstance().getDocument(candidate.virtualFile)?.text
+                        ?: candidate.file.text.orEmpty()
+                }
             } catch (e: Exception) {
                 return "Error: could not read ${candidate.qualifiedName}: " +
                     (e.message ?: e::class.java.simpleName) +
