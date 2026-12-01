@@ -3,6 +3,7 @@ package com.github.piotrszybicki.independentintelijaiplugin.tools
 import com.intellij.navigation.ChooseByNameContributor
 import com.intellij.navigation.NavigationItem
 import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.LibraryOrderEntry
 import com.intellij.openapi.roots.ProjectFileIndex
@@ -14,10 +15,69 @@ import com.intellij.psi.PsiManager
 import com.intellij.psi.PsiNamedElement
 import com.intellij.psi.search.FilenameIndex
 import com.intellij.psi.search.GlobalSearchScope
+import com.intellij.psi.search.PsiSearchHelper
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.usageView.UsageViewLongNameLocation
 
 internal object LibraryClasses {
+    data class Suggestion(
+        val qualifiedName: String,
+        val sourcePath: String,
+        val publicImport: String? = null,
+    )
+
+    fun suggestions(project: Project, simpleName: String): List<Suggestion> {
+        val index = ProjectFileIndex.getInstance(project)
+        val results = mutableListOf<Suggestion>()
+        var failure: Exception? = null
+        for (contributor in ChooseByNameContributor.CLASS_EP_NAME.extensionList) {
+            try {
+                val items =
+                    ReadAction.computeBlocking<Array<NavigationItem>, RuntimeException> {
+                        contributor.getItemsByName(simpleName, simpleName, project, true)
+                    }
+                for (item in items) {
+                    val suggestion =
+                        ReadAction.computeBlocking<Suggestion?, RuntimeException> {
+                            if (item.name != simpleName) return@computeBlocking null
+                            val element = item as? PsiElement ?: return@computeBlocking null
+                            val target = element.navigationElement
+                            val vf = target.containingFile?.virtualFile ?: return@computeBlocking null
+                            if (!index.isInLibrary(vf)) {
+                                return@computeBlocking null
+                            }
+                            val definitionName =
+                                ElementDescriptionUtil.getElementDescription(target, UsageViewLongNameLocation.INSTANCE)
+                                    .ifBlank { simpleName }
+                            val exposedName =
+                                ElementDescriptionUtil.getElementDescription(element, UsageViewLongNameLocation.INSTANCE)
+                            Suggestion(
+                                definitionName,
+                                vf.path,
+                                exposedName.takeIf { element != target && it.contains('.') && it != definitionName },
+                            )
+                        }
+                    if (suggestion != null) results.add(suggestion)
+                }
+            } catch (e: ProcessCanceledException) {
+                throw e
+            } catch (e: Exception) {
+                failure = e
+            }
+        }
+        try {
+            results.addAll(
+                indexedPythonClasses(project, index, simpleName).map { Suggestion(it.qualifiedName, it.virtualFile.path) },
+            )
+        } catch (e: ProcessCanceledException) {
+            throw e
+        } catch (e: Exception) {
+            failure = e
+        }
+        if (results.isEmpty() && failure != null) throw failure
+        return results
+    }
+
     class Candidate(
         val qualifiedName: String,
         val file: PsiFile,
@@ -83,6 +143,21 @@ internal object LibraryClasses {
             findPythonModules(project, index, trimmed, simpleName, maxCandidates).forEach { candidate ->
                 byPath.putIfAbsent(candidate.virtualFile.path, candidate)
             }
+        }
+
+        if (sourcePath != null && byPath.values.none { matchesSourcePath(it.virtualFile.path, sourcePath) }) {
+            val indexed =
+                try {
+                    indexedPythonClasses(project, index, simpleName)
+                } catch (e: ProcessCanceledException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            indexed
+                .filter { matchesSourcePath(it.virtualFile.path, sourcePath) }
+                .filter { !qualified || matchesQualifier(it.qualifiedName, trimmed) }
+                .forEach { byPath.putIfAbsent("${it.virtualFile.path}:${it.qualifiedName}", it) }
         }
 
         val candidates =
@@ -156,6 +231,37 @@ internal object LibraryClasses {
             val leaf = file.findElementAt(match.range.first) ?: return@any false
             val named = PsiTreeUtil.getParentOfType(leaf, PsiNamedElement::class.java, false)
             named?.name == simpleName
+        }
+
+    private fun indexedPythonClasses(
+        project: Project,
+        index: ProjectFileIndex,
+        simpleName: String,
+    ): List<Candidate> =
+        ReadAction.computeBlocking<List<Candidate>, RuntimeException> {
+            val candidates = mutableListOf<Candidate>()
+            PsiSearchHelper.getInstance(project).processAllFilesWithWord(
+                simpleName,
+                GlobalSearchScope.allScope(project),
+                { file ->
+                    val vf = file.virtualFile
+                    if (vf != null && vf.extension in setOf("py", "pyi") && index.isInLibrary(vf)) {
+                        for (match in pythonClassPattern(simpleName).findAll(file.text)) {
+                            val leaf = file.findElementAt(match.range.first) ?: continue
+                            val named = PsiTreeUtil.getParentOfType(leaf, PsiNamedElement::class.java, false)
+                            if (named?.name != simpleName) continue
+                            val name =
+                                ElementDescriptionUtil
+                                    .getElementDescription(named, UsageViewLongNameLocation.INSTANCE)
+                                    .ifBlank { simpleName }
+                            candidates.add(Candidate(name, file, vf, false, true, libraryNameOf(index, vf)))
+                        }
+                    }
+                    true
+                },
+                true,
+            )
+            candidates
         }
 
     internal fun pythonClassPattern(simpleName: String): Regex =
