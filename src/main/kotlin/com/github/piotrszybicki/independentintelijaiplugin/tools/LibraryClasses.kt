@@ -26,7 +26,10 @@ internal object LibraryClasses {
         val publicImport: String? = null,
     )
 
-    fun suggestions(project: Project, simpleName: String): List<Suggestion> {
+    fun suggestions(
+        project: Project,
+        simpleName: String,
+    ): List<Suggestion> {
         val index = ProjectFileIndex.getInstance(project)
         val results = mutableListOf<Suggestion>()
         var failure: Exception? = null
@@ -47,10 +50,12 @@ internal object LibraryClasses {
                                 return@computeBlocking null
                             }
                             val definitionName =
-                                ElementDescriptionUtil.getElementDescription(target, UsageViewLongNameLocation.INSTANCE)
+                                ElementDescriptionUtil
+                                    .getElementDescription(target, UsageViewLongNameLocation.INSTANCE)
                                     .ifBlank { simpleName }
                             val exposedName =
-                                ElementDescriptionUtil.getElementDescription(element, UsageViewLongNameLocation.INSTANCE)
+                                ElementDescriptionUtil
+                                    .getElementDescription(element, UsageViewLongNameLocation.INSTANCE)
                             Suggestion(
                                 definitionName,
                                 vf.path,
@@ -67,7 +72,8 @@ internal object LibraryClasses {
         }
         try {
             results.addAll(
-                indexedPythonClasses(project, index, simpleName).map { Suggestion(it.qualifiedName, it.virtualFile.path) },
+                indexedPythonClasses(project, index, simpleName)
+                    .map { Suggestion(it.qualifiedName, it.virtualFile.path) },
             )
         } catch (e: ProcessCanceledException) {
             throw e

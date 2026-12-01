@@ -112,7 +112,7 @@ class ReadLibraryClassTool(
                 }
 
                 is LibraryClasses.Resolution.Ambiguous ->
-                    return "\"$name\" is ambiguous — ${resolution.candidates.size} classes match:\n" +
+                    return "\"$name\" is ambiguous - ${resolution.candidates.size} classes match:\n" +
                         resolution.candidates.joinToString("\n") { "  ${it.qualifiedName} - ${it.virtualFile.path}" } +
                         "\n\nAsk the user to choose a result using the ask tool, then call read_library_class " +
                         "again with the chosen exact path as source_path."
@@ -153,7 +153,7 @@ class ReadLibraryClassTool(
             }
 
         val header =
-            "${candidate.qualifiedName} — ${candidate.virtualFile.name}, " +
+            "${candidate.qualifiedName} - ${candidate.virtualFile.name}, " +
                 "lines $start-$lastLine of ${range.lineCount}" + provenance(candidate)
         if (body.length <= MAX_CHARS) return "$header\n$body"
 
@@ -166,7 +166,7 @@ class ReadLibraryClassTool(
         if (candidate.fromSources) return "  (source)"
 
         val library = candidate.libraryName?.let { " for $it" }.orEmpty()
-        return "  (decompiled — no sources attached$library; comments and Javadoc are absent, and " +
+        return "  (decompiled - no sources attached$library; comments and Javadoc are absent, and " +
             "parameter names may be synthetic. attach_library_sources can fetch them, with the " +
             "user's approval, if that missing detail actually matters here.)"
     }
@@ -186,8 +186,10 @@ internal fun classNotFoundWithSuggestions(
                 .sortedWith(
                     compareByDescending<LibraryClasses.Suggestion> {
                         packageName.isNotEmpty() &&
-                            (it.qualifiedName.substringBeforeLast('.', "") == packageName ||
-                                it.publicImport?.substringBeforeLast('.', "") == packageName)
+                            (
+                                it.qualifiedName.substringBeforeLast('.', "") == packageName ||
+                                    it.publicImport?.substringBeforeLast('.', "") == packageName
+                            )
                     }.thenBy { it.qualifiedName }
                         .thenBy { it.sourcePath },
                 ).take(5)
