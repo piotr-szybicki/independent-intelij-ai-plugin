@@ -55,6 +55,18 @@ open class GetFileStructureTool(
                             )
                         },
                     )
+                    if (classMode) {
+                        add(
+                            "source_path",
+                            JsonObject().apply {
+                                addProperty("type", "string")
+                                addProperty(
+                                    "description",
+                                    "Exact path chosen by the user from ambiguous class results.",
+                                )
+                            },
+                        )
+                    }
                 },
             )
             add(
@@ -79,6 +91,12 @@ open class GetFileStructureTool(
                 ?.asString
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() }
+        val sourcePath =
+            input
+                .get("source_path")
+                ?.asString
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
 
         if (classMode && (className == null || path != null)) return "Error: give only 'class_name'"
         if (!classMode && (path == null || className != null)) return "Error: give only 'path'"
@@ -89,7 +107,7 @@ open class GetFileStructureTool(
         val maxDepth = DEFAULT_MAX_DEPTH
         val maxItems = DEFAULT_MAX_ITEMS
 
-        val source = if (path != null) fromPath(path) else fromClassName(requireNotNull(className))
+        val source = if (path != null) fromPath(path) else fromClassName(requireNotNull(className), sourcePath)
         val target =
             when (source) {
                 is Source.Error -> return source.message
@@ -169,10 +187,13 @@ open class GetFileStructureTool(
         return Source.Resolved(psiFile, path)
     }
 
-    private fun fromClassName(className: String): Source {
+    private fun fromClassName(
+        className: String,
+        sourcePath: String?,
+    ): Source {
         val resolution =
             try {
-                LibraryClasses.resolve(project, className, MAX_CANDIDATES)
+                LibraryClasses.resolve(project, className, MAX_CANDIDATES, sourcePath)
             } catch (e: Exception) {
                 return Source.Error("Error: could not look up \"$className\": ${e.message ?: e::class.java.simpleName}")
             }
@@ -180,15 +201,20 @@ open class GetFileStructureTool(
         return when (resolution) {
             is LibraryClasses.Resolution.NotFound ->
                 Source.Error(
-                    "No class named \"$className\" is visible to this project. Check the spelling, and " +
-                        "note this searches the project's own sources plus its libraries and SDK.",
+                    if (sourcePath != null) {
+                        "No class named \"$className\" matches the selected source_path \"$sourcePath\"."
+                    } else {
+                        "No class named \"$className\" is visible to this project. Check the spelling, and " +
+                            "note this searches the project's own sources plus its libraries and SDK."
+                    },
                 )
 
             is LibraryClasses.Resolution.Ambiguous ->
                 Source.Error(
                     "\"$className\" is ambiguous — ${resolution.candidates.size} classes match:\n" +
-                        resolution.candidates.joinToString("\n") { "  ${it.qualifiedName}" } +
-                        "\n\nCall again with the fully qualified name.",
+                        resolution.candidates.joinToString("\n") { "  ${it.qualifiedName} - ${it.virtualFile.path}" } +
+                        "\n\nAsk the user to choose a result using the ask tool, then call get_class_sturcture " +
+                        "again with the chosen exact path as source_path.",
                 )
 
             is LibraryClasses.Resolution.Found ->

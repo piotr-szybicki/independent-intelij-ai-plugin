@@ -59,6 +59,13 @@ class AttachLibrarySourcesTool(
                         },
                     )
                     add(
+                        "source_path",
+                        JsonObject().apply {
+                            addProperty("type", "string")
+                            addProperty("description", "Exact path chosen by the user from ambiguous class results.")
+                        },
+                    )
+                    add(
                         "timeout_seconds",
                         JsonObject().apply {
                             addProperty("type", "integer")
@@ -82,6 +89,12 @@ class AttachLibrarySourcesTool(
                 ?.trim()
                 .orEmpty()
         if (className.isEmpty()) return "Error: missing 'class_name'"
+        val sourcePath =
+            input
+                .get("source_path")
+                ?.asString
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
 
         val requested =
             input
@@ -94,14 +107,19 @@ class AttachLibrarySourcesTool(
                 .coerceIn(1, MAX_TIMEOUT_SECONDS)
 
         val candidate =
-            when (val resolution = LibraryClasses.resolve(project, className, MAX_CANDIDATES)) {
+            when (val resolution = LibraryClasses.resolve(project, className, MAX_CANDIDATES, sourcePath)) {
                 is LibraryClasses.Resolution.NotFound ->
-                    return "No class named \"$className\" is visible to this project."
+                    return if (sourcePath != null) {
+                        "No class named \"$className\" matches the selected source_path \"$sourcePath\"."
+                    } else {
+                        "No class named \"$className\" is visible to this project."
+                    }
 
                 is LibraryClasses.Resolution.Ambiguous ->
                     return "\"$className\" is ambiguous — ${resolution.candidates.size} classes match:\n" +
-                        resolution.candidates.joinToString("\n") { "  ${it.qualifiedName}" } +
-                        "\n\nCall again with the fully qualified name."
+                        resolution.candidates.joinToString("\n") { "  ${it.qualifiedName} - ${it.virtualFile.path}" } +
+                        "\n\nAsk the user to choose a result using the ask tool, then call attach_library_sources " +
+                        "again with the chosen exact path as source_path."
 
                 is LibraryClasses.Resolution.Found -> resolution.candidate
             }
