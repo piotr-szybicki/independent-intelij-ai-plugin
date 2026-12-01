@@ -107,7 +107,7 @@ class ReadLibraryClassTool(
                                 "that is not on the classpath will not be found."
                         }
                     return classNotFoundWithSuggestions(error, name) { simpleName ->
-                        LibraryClasses.suggestions(project, simpleName)
+                        LibrarySuggestions.suggestions(project, simpleName)
                     }
                 }
 
