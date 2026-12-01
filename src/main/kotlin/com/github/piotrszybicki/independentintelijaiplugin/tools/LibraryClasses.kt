@@ -94,8 +94,7 @@ internal object LibraryClasses {
             candidates.size == 1 -> Resolution.Found(candidates.single())
             else ->
                 candidates
-                    .filter { it.qualifiedName == trimmed }
-                    .singleOrNull()
+                    .singleOrNull { it.qualifiedName == trimmed }
                     ?.let { Resolution.Found(it) }
                     ?: Resolution.Ambiguous(candidates)
         }
