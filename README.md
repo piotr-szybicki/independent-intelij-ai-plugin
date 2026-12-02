@@ -63,6 +63,11 @@ $env:INTELIJ_AI_SETTINGS = "$HOME/.config/independent-ai-plugin-settings.json"
 docker run -d --name ai-usage -e MYSQL_ROOT_PASSWORD=secret -p 3306:3306 mysql:9
 ```
 
+### Attach a web page
+
+Click **Attach web page** in the chat composer and paste a public HTTPS URL. The page's extracted text is added as an attachment to your next message. Pages requiring a login are not supported. The fetcher does not execute JavaScript; downloads are limited to 2 MB and extracted text to 55,000 characters.
+
+To let the assistant fetch pages itself, enable `web_fetch` in the chat's tools. It returns the extracted text as a tool result.
 ### Web search with Tavily
 
 Add `"tavily": { "token": "your-tavily-api-key" }` to the top-level JSON configuration, then enable `web_serch` in the plugin's tool settings or conversation tools. The token can alternatively reference an environment variable, for example `"$TAVILY_API_KEY"`. Search queries are sent to Tavily and may consume Tavily credits.
