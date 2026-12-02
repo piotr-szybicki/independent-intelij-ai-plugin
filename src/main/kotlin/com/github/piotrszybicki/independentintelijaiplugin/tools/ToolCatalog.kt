@@ -16,6 +16,7 @@ object ToolCatalog {
     val entries: List<Entry> =
         listOf(
             Entry("ask", ToolCategory.SUPPORT, true, { AskTool() }),
+            Entry("web_fetch", ToolCategory.READ, false, { WebFetchTool() }),
             Entry("web_serch", ToolCategory.READ, false, ::TavilySearchTool),
             Entry("list_directory", ToolCategory.READ, true, ::ListDirectoryTool),
             Entry("read_project_file", ToolCategory.READ, true, ::ReadProjectFileTool),

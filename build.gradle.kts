@@ -113,6 +113,7 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
 
+    implementation("org.jsoup:jsoup:1.16.1")
     implementation("org.commonmark:commonmark:0.29.0")
     implementation("org.commonmark:commonmark-ext-gfm-tables:0.29.0")
 
