@@ -9,6 +9,31 @@ import javax.swing.SwingUtilities
 
 class ShellCommandControlSizeTest {
     @Test
+    fun `copy controls use the correct snippet and terminal controls only appear for shell`() {
+        SwingUtilities.invokeAndWait {
+            val blocks = ShellCommandBlocks("```kotlin\nprintln(1)\n```\n\n```bash\necho ok\n```")
+            val pane = HtmlTextPane(allowHorizontalOverflow = true)
+            pane.setHtml(blocks.html)
+            pane.applyWidth(600)
+            pane.size = pane.preferredSize
+            var copied = ""
+            var pasted = ""
+            val controls = ShellCodeControls(pane, blocks.contents, { copied = it }, { pasted = it })
+            pane.layoutControls = controls::layout
+            pane.doLayout()
+            val buttons = pane.components.filterIsInstance<JButton>()
+            assertEquals(3, buttons.size)
+            assertTrue(buttons.all { it.isVisible && it.width > 0 })
+            buttons[0].doClick()
+            assertEquals("println(1)", copied)
+            buttons[1].doClick()
+            assertEquals("echo ok", copied)
+            buttons[2].doClick()
+            assertEquals("echo ok", pasted)
+        }
+    }
+
+    @Test
     fun `button width stays compact across code lengths and panel sizes`() {
         SwingUtilities.invokeAndWait {
             var measuredWidth: Int? = null
@@ -18,7 +43,7 @@ class ShellCommandControlSizeTest {
                     pane.setHtml(ShellCommandBlocks("```bash\n$code\n```").html)
                     pane.applyWidth(width)
                     pane.size = pane.preferredSize
-                    val controls = ShellCodeControls(pane, listOf(code), {}, {})
+                    val controls = ShellCodeControls(pane, listOf(ShellCommandBlocks.CodeBlock(code, true)), {}, {})
                     pane.layoutControls = controls::layout
                     pane.doLayout()
                     val buttons = pane.components.filterIsInstance<JButton>().map { it.bounds }
