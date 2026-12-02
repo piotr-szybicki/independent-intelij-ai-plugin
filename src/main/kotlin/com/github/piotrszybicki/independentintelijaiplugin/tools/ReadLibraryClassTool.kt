@@ -202,6 +202,6 @@ internal fun classNotFoundWithSuggestions(
     return error + "\n\nPossible matches:\n" +
         suggestions.joinToString("\n") { candidate ->
             "- Qualified name: ${candidate.qualifiedName}\n  Definition source: ${candidate.sourcePath}" +
-                (candidate.publicImport?.let { "\n  Public import: $it" } ?: "")
+                candidate.publicImport?.let { "\n  Public import: $it" }.orEmpty()
         } + "\n\nRetry with the definition source path and class name."
 }
