@@ -16,19 +16,23 @@ import javax.swing.text.html.HTMLDocument
 
 internal class ShellCodeControls(
     private val pane: HtmlTextPane,
-    commands: List<String>,
+    commands: List<ShellCommandBlocks.CodeBlock>,
     onCopy: (String) -> Unit,
     onPaste: (String) -> Unit,
 ) {
     private val buttons =
-        commands.map { command ->
-            listOf(
-                button(AllIcons.Actions.Copy, "Copy code") { onCopy(command) },
-                button(
-                    IconUtil.scale(IconLoader.getIcon("/icons/terminal-code.png", javaClass), null, 0.25f),
-                    "Paste to terminal",
-                ) { onPaste(command) },
-            )
+        commands.map { block ->
+            buildList {
+                add(button(AllIcons.Actions.Copy, "Copy code") { onCopy(block.content) })
+                if (block.shell) {
+                    add(
+                        button(
+                            IconUtil.scale(IconLoader.getIcon("/icons/terminal-code.png", javaClass), null, 0.25f),
+                            "Paste to terminal",
+                        ) { onPaste(block.content) },
+                    )
+                }
+            }
         }
 
     init {
@@ -50,7 +54,8 @@ internal class ShellCodeControls(
             if (block != null) {
                 val right = minOf(block.x + block.width, pane.visibleRect.maxX.toInt()) - JBUI.scale(6)
                 controls.forEachIndexed { position, button ->
-                    button.setBounds(right - 2 * size - gap + position * (size + gap), block.y - size / 2, size, size)
+                    val left = right - controls.size * size - (controls.size - 1) * gap
+                    button.setBounds(left + position * (size + gap), block.y - size / 2, size, size)
                 }
             }
         }

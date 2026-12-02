@@ -1,6 +1,7 @@
 package com.github.piotrszybicki.independentintelijaiplugin.toolWindow
 
 import org.commonmark.node.FencedCodeBlock
+import org.commonmark.node.IndentedCodeBlock
 import org.commonmark.node.Node
 import org.commonmark.parser.Parser
 import org.commonmark.renderer.NodeRenderer
@@ -9,7 +10,12 @@ import org.commonmark.renderer.html.HtmlRenderer
 internal class ShellCommandBlocks(
     markdown: String,
 ) {
-    private val commands = mutableListOf<String>()
+    data class CodeBlock(
+        val content: String,
+        val shell: Boolean,
+    )
+
+    private val blocks = mutableListOf<CodeBlock>()
 
     val html: String =
         HtmlRenderer
@@ -18,20 +24,24 @@ internal class ShellCommandBlocks(
             .escapeHtml(true)
             .nodeRendererFactory { context ->
                 object : NodeRenderer {
-                    override fun getNodeTypes(): Set<Class<out Node>> = setOf(FencedCodeBlock::class.java)
+                    override fun getNodeTypes(): Set<Class<out Node>> =
+                        setOf(FencedCodeBlock::class.java, IndentedCodeBlock::class.java)
 
                     override fun render(node: Node) {
-                        val block = node as FencedCodeBlock
+                        val block = node as? FencedCodeBlock
+                        val literal = block?.literal ?: (node as IndentedCodeBlock).literal
                         val language =
-                            block.info
+                            block
+                                ?.info
+                                .orEmpty()
                                 .trim()
                                 .substringBefore(' ')
                                 .lowercase()
                         val writer = context.writer
-                        val shell = language in SHELL_LANGUAGES && block.literal.isNotBlank()
-                        if (shell) {
-                            val index = commands.size
-                            commands += block.literal.trimEnd('\r', '\n')
+                        val shell = language in SHELL_LANGUAGES && literal.isNotBlank()
+                        if (literal.isNotBlank()) {
+                            val index = blocks.size
+                            blocks += CodeBlock(literal.trimEnd('\r', '\n'), shell)
                             writer.raw(
                                 """
                                 <div class="shell-code-wrapper">
@@ -45,10 +55,10 @@ internal class ShellCommandBlocks(
                             "code",
                             if (language.isEmpty()) emptyMap() else mapOf("class" to "language-$language"),
                         )
-                        writer.text(block.literal)
+                        writer.text(literal)
                         writer.tag("/code")
                         writer.tag("/pre")
-                        if (shell) {
+                        if (literal.isNotBlank()) {
                             writer.raw("</div>")
                         }
                     }
@@ -62,7 +72,7 @@ internal class ShellCommandBlocks(
                     .parse(markdown),
             ).trim()
 
-    val contents: List<String> get() = commands
+    val contents: List<CodeBlock> get() = blocks
 
     private companion object {
         val SHELL_LANGUAGES =
