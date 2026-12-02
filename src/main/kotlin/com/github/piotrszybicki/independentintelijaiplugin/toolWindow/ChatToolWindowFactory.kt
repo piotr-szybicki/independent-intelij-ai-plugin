@@ -460,7 +460,13 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 name = "chat.webFetchButton"
                 toolTipText = "Fetch a public HTTPS page and attach its text"
                 addActionListener {
-                    val url = Messages.showInputDialog(project, "Enter a public HTTPS address:", "Attach Web Page", null)
+                    val url =
+                        Messages.showInputDialog(
+                            project,
+                            "Enter a public HTTPS address:",
+                            "Attach Web Page",
+                            null,
+                        )
                     if (!url.isNullOrBlank()) attachWebPage(url)
                 }
             }
@@ -471,22 +477,26 @@ class ChatToolWindowFactory : ToolWindowFactory {
             statusLabel.text = "Fetching web page..."
             ApplicationManager.getApplication().executeOnPooledThread {
                 val result = runCatching { WebFetch.fetch(url) }
-                ApplicationManager.getApplication().invokeLater({
-                    webFetchButton.isEnabled = true
-                    if (chatId != targetChat) return@invokeLater
-                    result.fold(
-                        onSuccess = { page ->
-                            chatAttachments.add(
-                                body = "Web page: ${page.url}\n\n${page.text}",
-                                summary = "Web page: ${page.url}",
-                                filePath = null,
-                            )
-                        },
-                        onFailure = { statusLabel.text = "Could not fetch page: ${it.message}" },
-                    )
-                }, project.disposed)
+                ApplicationManager.getApplication().invokeLater(
+                    {
+                        webFetchButton.isEnabled = true
+                        if (chatId != targetChat) return@invokeLater
+                        result.fold(
+                            onSuccess = { page ->
+                                chatAttachments.add(
+                                    body = "Web page: ${page.url}\n\n${page.text}",
+                                    summary = "Web page: ${page.url}",
+                                    filePath = null,
+                                )
+                            },
+                            onFailure = { statusLabel.text = "Could not fetch page: ${it.message}" },
+                        )
+                    },
+                    project.disposed,
+                )
             }
         }
+
         private val statusLabel =
             JBLabel(" ").apply {
                 name = "chat.statusLabel"
