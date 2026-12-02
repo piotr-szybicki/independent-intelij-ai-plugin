@@ -8,6 +8,10 @@ import com.intellij.util.ui.JBUI
 import java.awt.Dimension
 import java.awt.Font
 import javax.swing.JEditorPane
+import javax.swing.JMenuItem
+import javax.swing.JPopupMenu
+import javax.swing.event.PopupMenuEvent
+import javax.swing.event.PopupMenuListener
 import javax.swing.text.View
 import javax.swing.text.html.StyleSheet
 
@@ -105,4 +109,28 @@ internal class HtmlTextPane(
         } else {
             super.getMinimumSize()
         }
+}
+
+internal fun HtmlTextPane.installSideChatMenu(onSideChat: (String) -> Unit) {
+    val copy = JMenuItem("Copy")
+    val sideChat = JMenuItem("Ask in Side Chat")
+    val menu = JPopupMenu()
+    copy.addActionListener { copy() }
+    sideChat.addActionListener { selectedText?.takeIf { it.isNotBlank() }?.let(onSideChat) }
+    menu.add(copy)
+    menu.add(sideChat)
+    menu.addPopupMenuListener(
+        object : PopupMenuListener {
+            override fun popupMenuWillBecomeVisible(e: PopupMenuEvent) {
+                val hasSelection = !selectedText.isNullOrBlank()
+                copy.isEnabled = hasSelection
+                sideChat.isEnabled = hasSelection
+            }
+
+            override fun popupMenuWillBecomeInvisible(e: PopupMenuEvent) = Unit
+
+            override fun popupMenuCanceled(e: PopupMenuEvent) = Unit
+        },
+    )
+    componentPopupMenu = menu
 }
