@@ -10,6 +10,7 @@ import javax.swing.ScrollPaneConstants
 internal class AssistantRow(
     private val markdown: String,
     onCopyCode: (String) -> Unit = { CopyPasteManager.getInstance().setContents(StringSelection(it)) },
+    onSideChat: (String) -> Unit = {},
     onPasteCommand: (String) -> Unit = {},
 ) : ChatRow(BorderLayout()) {
     private val body = HtmlTextPane(allowHorizontalOverflow = true)
@@ -26,6 +27,7 @@ internal class AssistantRow(
     init {
         val blocks = ShellCommandBlocks(markdown)
         body.setHtml(blocks.html)
+        body.installSideChatMenu(onSideChat)
         val controls = ShellCodeControls(body, blocks.contents, onCopyCode, onPasteCommand)
         body.layoutControls = controls::layout
         scrollPane.viewport.addChangeListener { controls.layout() }

@@ -18,6 +18,7 @@ internal class ChatTranscript(
     private val project: Project,
     onCancel: () -> Unit,
     private val onContinue: () -> Unit = {},
+    private val onSideChat: (String) -> Unit = {},
 ) : TranscriptMessages,
     TranscriptFailure,
     TranscriptTools,
@@ -104,7 +105,7 @@ internal class ChatTranscript(
         endAiTurn()
         clearRequestFailure()
         lastToolGroup = null
-        addRow(UserRow(markdown, project).also { lastUserRow = it })
+        addRow(UserRow(markdown, project, onSideChat).also { lastUserRow = it })
     }
 
     override fun addHandoff(
@@ -157,7 +158,13 @@ internal class ChatTranscript(
     }
 
     override fun addAssistantMessage(markdown: String) =
-        intoAiTurn(AssistantRow(markdown) { command -> TerminalCommandPaste.paste(project, command) })
+        intoAiTurn(
+            AssistantRow(
+                markdown,
+                onSideChat = onSideChat,
+                onPasteCommand = { command -> TerminalCommandPaste.paste(project, command) },
+            ),
+        )
 
     fun addQuestion(
         question: String,

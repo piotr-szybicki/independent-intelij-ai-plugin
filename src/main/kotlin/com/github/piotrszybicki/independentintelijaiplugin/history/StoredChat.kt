@@ -22,4 +22,14 @@ data class StoredChat(
     val returns: List<AgentReturn>? = null,
     val conversationTools: ConversationTools? = null,
     val promptHistory: List<String>? = null,
+    val parentChatId: String? = null,
 )
+
+internal fun StoredChat.toSummary() =
+    ChatSummary(
+        id = id,
+        title = title,
+        updatedAt = updatedAt,
+        agentName = agent?.agentName,
+        parentChatId = parentChatId ?: agent?.parentChatId,
+    )

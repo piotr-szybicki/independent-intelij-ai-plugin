@@ -10,6 +10,7 @@ import javax.swing.event.HyperlinkEvent
 internal class UserRow(
     markdown: String,
     project: Project? = null,
+    onSideChat: (String) -> Unit = {},
 ) : ChatRow(BorderLayout()),
     FailedRequest {
     private val body = HtmlTextPane()
@@ -51,6 +52,7 @@ internal class UserRow(
                 MarkdownRenderer.normalizeQuoteFences(renderedMarkdown),
             ),
         )
+        body.installSideChatMenu(onSideChat)
         body.addHyperlinkListener { event ->
             val href = event.description ?: return@addHyperlinkListener
             if (

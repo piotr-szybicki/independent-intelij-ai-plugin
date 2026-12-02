@@ -66,13 +66,7 @@ class ChatHistoryService(
                 val index = readIndex()
                 index.chats.removeAll { it.id == chat.id }
                 index.chats.add(
-                    ChatSummary(
-                        id = chat.id,
-                        title = chat.title,
-                        updatedAt = chat.updatedAt,
-                        agentName = chat.agent?.agentName,
-                        parentChatId = chat.agent?.parentChatId,
-                    ),
+                    chat.toSummary(),
                 )
                 index.chats.sortByDescending { it.updatedAt }
                 index.activeId = if (active) chat.id else index.activeId?.takeIf { it != chat.id }
@@ -133,13 +127,7 @@ class ChatHistoryService(
             chatIdsOnDisk()
                 .mapNotNull { id ->
                     load(id)?.let { chat ->
-                        ChatSummary(
-                            id = chat.id,
-                            title = chat.title,
-                            updatedAt = chat.updatedAt,
-                            agentName = chat.agent?.agentName,
-                            parentChatId = chat.agent?.parentChatId,
-                        )
+                        chat.toSummary()
                     }
                 }.sortedByDescending { it.updatedAt }
 
