@@ -8,8 +8,9 @@ import org.junit.Test
 class WebFetchToolTest {
     @Test
     fun `extracts text and removes non-content elements`() {
-        val html = "<html><head><title>Hidden</title><style>body{color:red}</style></head>" +
-            "<body><h1>Hello &amp; welcome</h1><script>secret()</script><p>World</p></body></html>"
+        val html =
+            "<html><head><title>Hidden</title><style>body{color:red}</style></head>" +
+                "<body><h1>Hello &amp; welcome</h1><script>secret()</script><p>World</p></body></html>"
         val text = WebFetch.extractText(html.toByteArray(), "text/html", null, "https://example.com")
         assertTrue(text.contains("Hello & welcome"))
         assertTrue(text.contains("World"))
