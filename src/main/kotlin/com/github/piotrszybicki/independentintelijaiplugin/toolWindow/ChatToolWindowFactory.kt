@@ -42,6 +42,7 @@ import com.github.piotrszybicki.independentintelijaiplugin.tools.AskTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.RunShellCommandTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.SummarizeTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.ToolCatalog
+import com.github.piotrszybicki.independentintelijaiplugin.tools.WebFetch
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -52,6 +53,7 @@ import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.wm.ToolWindow
@@ -453,6 +455,48 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 AllIcons.Actions.AddFile,
             ) { chatAttachments.attachFromEditor() }.apply { name = "chat.attachButton" }
 
+        private val webFetchButton =
+            JButton("Attach web page").apply {
+                name = "chat.webFetchButton"
+                toolTipText = "Fetch a public HTTPS page and attach its text"
+                addActionListener {
+                    val url =
+                        Messages.showInputDialog(
+                            project,
+                            "Enter a public HTTPS address:",
+                            "Attach Web Page",
+                            null,
+                        )
+                    if (!url.isNullOrBlank()) attachWebPage(url)
+                }
+            }
+
+        private fun attachWebPage(url: String) {
+            val targetChat = chatId
+            webFetchButton.isEnabled = false
+            statusLabel.text = "Fetching web page..."
+            ApplicationManager.getApplication().executeOnPooledThread {
+                val result = runCatching { WebFetch.fetch(url) }
+                ApplicationManager.getApplication().invokeLater(
+                    {
+                        webFetchButton.isEnabled = true
+                        if (chatId != targetChat) return@invokeLater
+                        result.fold(
+                            onSuccess = { page ->
+                                chatAttachments.add(
+                                    body = "Web page: ${page.url}\n\n${page.text}",
+                                    summary = "Web page: ${page.url}",
+                                    filePath = null,
+                                )
+                            },
+                            onFailure = { statusLabel.text = "Could not fetch page: ${it.message}" },
+                        )
+                    },
+                    project.disposed,
+                )
+            }
+        }
+
         private val statusLabel =
             JBLabel(" ").apply {
                 name = "chat.statusLabel"
@@ -551,6 +595,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 add(
                     JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(8), 0)).apply {
                         isOpaque = false
+                        add(webFetchButton)
                         add(attachButton)
                         add(sendButton)
                     },
