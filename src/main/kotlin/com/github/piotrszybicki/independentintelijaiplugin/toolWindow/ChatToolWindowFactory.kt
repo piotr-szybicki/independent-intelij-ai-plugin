@@ -48,7 +48,6 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.options.ShowSettingsUtil
@@ -70,6 +69,7 @@ import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
+import java.awt.event.HierarchyEvent
 import java.awt.event.KeyAdapter
 import java.awt.event.KeyEvent
 import java.nio.file.Path
@@ -98,6 +98,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
             filePath: String?,
             extension: String,
             lineRange: String,
+            subChat: Boolean = false,
         ) {
             val toolWindow =
                 com.intellij.openapi.wm.ToolWindowManager
@@ -105,7 +106,10 @@ class ChatToolWindowFactory : ToolWindowFactory {
                     .getToolWindow(TOOL_WINDOW_ID) ?: return
             toolWindow.show {
                 val panel = panels[project] ?: return@show
-                panel.startSideChat(code, displayPath, filePath, extension, lineRange)
+                toolWindow.contentManager.contents.firstOrNull { it.component === panel.component }?.let {
+                    toolWindow.contentManager.setSelectedContent(it)
+                }
+                panel.startSideChat(code, displayPath, filePath, extension, lineRange, subChat)
             }
         }
 
@@ -138,13 +142,36 @@ class ChatToolWindowFactory : ToolWindowFactory {
 
         val chatPanel = ChatPanel(project)
         panels[project] = chatPanel
-        val content = ContentFactory.getInstance().createContent(chatPanel.component, null, false)
+        val content = ContentFactory.getInstance().createContent(chatPanel.component, "Chat", false)
         Disposer.register(content, chatPanel)
         toolWindow.contentManager.addContent(content)
+        val historyPanel =
+            ChatHistoryPanel(
+                project = project,
+                service = ChatHistoryService.getInstance(project),
+                currentId = { chatPanel.currentChatId() },
+                canDeleteCurrent = { chatPanel.canDeleteCurrentChat() },
+                onOpen = { id ->
+                    chatPanel.openChat(id)
+                    toolWindow.contentManager.setSelectedContent(content)
+                },
+                onCurrentDeleted = { chatPanel.historyDeleted() },
+            )
+        val historyContent = ContentFactory.getInstance().createContent(historyPanel.component, "History", false)
+        toolWindow.contentManager.addContent(historyContent)
+        historyPanel.component.addHierarchyListener { event ->
+            if (event.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() != 0L &&
+                historyPanel.component.isShowing
+            ) {
+                historyPanel.refresh()
+            }
+        }
         toolWindow.setTitleActions(
             listOf(
-                DumbAwareAction.create("New Chat", AllIcons.General.Add) { chatPanel.startNewChat() },
-                DumbAwareAction.create("Chat History", AllIcons.Vcs.History) { e -> chatPanel.showHistory(e) },
+                DumbAwareAction.create("New Chat", AllIcons.General.Add) {
+                    chatPanel.startNewChat()
+                    toolWindow.contentManager.setSelectedContent(content)
+                },
                 DumbAwareAction.create("Settings", AllIcons.General.Settings) {
                     ShowSettingsUtil.getInstance().showSettingsDialog(
                         project,
@@ -184,6 +211,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
         private val chatHistory by lazy { ChatHistoryService.getInstance(project) }
         private var chatId = ChatHistoryService.newChatId()
         private var chatCreatedAt = System.currentTimeMillis()
+        private var parentChatId: String? = null
         private val restoreStarted = AtomicBoolean(false)
         private var raisedMaxTokens = 0
         private var usage = SessionUsage()
@@ -199,6 +227,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
 
         private var activeAgent: AgentDefinition? = null
         private var agentSession: AgentSession? = null
+        private var parentChatId: String? = null
 
         // What this one chat may call, when it has been given a set of its own.
         private var conversationTools = ConversationTools.INHERIT
@@ -338,7 +367,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
         private fun applyConversationTools(chosen: ConversationTools) {
             conversationTools = chosen
             toolsButton.set(chosen)
-            agentBanner.show(agentSession, toolsDescription())
+            agentBanner.show(agentSession, toolsDescription(), parentChatId ?: agentSession?.parentChatId)
         }
 
         // What is actually in force: this chat's own set when it has one, the agent's list otherwise.
@@ -357,6 +386,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 project,
                 onCancel = { cancelTurn() },
                 onContinue = { continueTurn() },
+                onSideChat = { startTextSideChat(it) },
             )
 
         private var cancelQuestion: (() -> Unit)? = null
@@ -715,19 +745,15 @@ class ChatToolWindowFactory : ToolWindowFactory {
             input.text = ""
         }
 
-        override fun showHistory(event: AnActionEvent) {
-            ChatHistoryPopup.show(
-                project = project,
-                service = chatHistory,
-                chats = chatHistory.chats(),
-                currentId = chatId,
-                dataContext = event.dataContext,
-                onOpen = ::openChat,
-                onCurrentDeleted = { resetConversation() },
-            )
+        fun currentChatId(): String = chatId
+
+        fun canDeleteCurrentChat(): Boolean = sendButton.isEnabled
+
+        fun historyDeleted() {
+            resetConversation()
         }
 
-        private fun openChat(id: String) {
+        fun openChat(id: String) {
             if (id == chatId) return
             if (!sendButton.isEnabled) {
                 statusLabel.text = "Wait for the current reply to finish before switching chats."
@@ -746,8 +772,10 @@ class ChatToolWindowFactory : ToolWindowFactory {
 
         private fun applyChat(chat: StoredChat) {
             resetConversation(chat.id, chat.createdAt)
+            parentChatId = chat.parentChatId
             history.addAll(chat.messages)
             rows.addAll(chat.transcript)
+            parentChatId = chat.parentChatId
             applyAgent(chat.agent)
             applyConversationTools(chat.conversationTools ?: defaultConversationTools())
             agentReturns.set(chat.returns.orEmpty())
@@ -772,7 +800,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 session?.let {
                     known ?: AgentCatalog.find(project, it.agentName) ?: AgentCatalog.placeholderFor(it.agentName)
                 }
-            agentBanner.show(session, toolsDescription())
+            agentBanner.show(session, toolsDescription(), parentChatId ?: session?.parentChatId)
             transcript.onReturnSummary = if (session?.parentChatId == null) null else ::returnSummary
         }
 
@@ -783,11 +811,13 @@ class ChatToolWindowFactory : ToolWindowFactory {
             cancelQuestion?.invoke()
             chatId = id
             chatCreatedAt = createdAt
+            parentChatId = null
             history.clear()
             rows.clear()
             runningTool = null
             runningToolIndex = -1
             withheldCards.clear()
+            parentChatId = null
             applyAgent(null)
             applyConversationTools(defaultConversationTools())
             shellTool?.forgetApprovals()
@@ -823,6 +853,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 returns = agentReturns.returns(),
                 conversationTools = conversationTools.takeIf { it.isCustom },
                 promptHistory = promptHistory.snapshot,
+                parentChatId = parentChatId,
             )
         }
 
@@ -1214,7 +1245,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
         private fun currentConversationLevel(): Int {
             val chats = chatHistory.chats()
             ChatHistoryHierarchy.levelOf(chatId, chats)?.let { return it }
-            val parentChatId = agentSession?.parentChatId ?: return 1
+            val parentChatId = parentChatId ?: agentSession?.parentChatId ?: return 1
             return ChatHistoryHierarchy.levelOf(parentChatId, chats)?.plus(1) ?: MAX_CONVERSATION_LEVELS
         }
 
@@ -1924,10 +1955,61 @@ class ChatToolWindowFactory : ToolWindowFactory {
             filePath: String?,
             extension: String,
             lineRange: String,
+            subChat: Boolean,
         ) {
-            startNewChat()
+            if (!selectionFitsSideChat(code)) return
+            if (!sendButton.isEnabled) {
+                statusLabel.text = "Wait for the current reply to finish before switching chats."
+                return
+            }
+            if (subChat && (rows.isEmpty() || history.isEmpty())) {
+                statusLabel.text = "Start a conversation before opening a sub-chat."
+                return
+            }
+            val parentId = chatId.takeIf { subChat }
+            val configuration = providerBar.configurationName
+            val model = providerBar.modelName
+            val tools = conversationTools
+            saveCurrentChat(active = false, background = false)
+            resetConversation()
+            parentChatId = parentId
+            if (subChat) {
+                providerBar.setSelection(configuration, model)
+                applyConversationTools(tools)
+            }
+            input.text = ""
             chatAttachments.startSideChat(code, displayPath, filePath, extension, lineRange)
             input.requestFocusInWindow()
+        }
+
+        private fun startTextSideChat(text: String) {
+            if (!selectionFitsSideChat(text) || !beginSideChat()) return
+            chatAttachments.add(
+                body = "Selected text from the parent conversation:\n\n$text",
+                summary = "Selected chat text",
+                filePath = null,
+            )
+            input.requestFocusInWindow()
+        }
+
+        private fun selectionFitsSideChat(text: String): Boolean {
+            if (text.length <= 140_000) return true
+            statusLabel.text = "The selection is too large to attach. Select a smaller portion."
+            return false
+        }
+
+        private fun beginSideChat(): Boolean {
+            if (!sendButton.isEnabled) {
+                statusLabel.text = "Wait for the current reply to finish before starting a side chat."
+                return false
+            }
+            val parent = snapshot()?.takeIf { it.messages.isNotEmpty() }?.id
+            saveCurrentChat(active = false, background = false)
+            resetConversation()
+            parentChatId = parent
+            statusLabel.text = " "
+            input.text = ""
+            return true
         }
 
         private fun rollbackHistoryTo(size: Int) {

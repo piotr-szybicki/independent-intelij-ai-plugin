@@ -67,6 +67,11 @@ docker run -d --name ai-usage -e MYSQL_ROOT_PASSWORD=secret -p 3306:3306 mysql:9
 
 Click **Attach web page** in the chat composer and paste a public HTTPS URL. The page's extracted text is added as an attachment to your next message. Pages requiring a login are not supported. The fetcher does not execute JavaScript; downloads are limited to 2 MB and extracted text to 55,000 characters.
 
+Select code in the editor and right-click to open it in a new chat or a sub-chat of the current
+conversation. The selection is attached to the new chat; add a message before sending it. A
+sub-chat requires an existing conversation and appears beneath it in chat history after its first
+message. Use the back button in the sub-chat to return to its parent.
+
 To let the assistant fetch pages itself, enable `web_fetch` in the chat's tools. It returns the extracted text as a tool result.
 ### Web search with Tavily
 
