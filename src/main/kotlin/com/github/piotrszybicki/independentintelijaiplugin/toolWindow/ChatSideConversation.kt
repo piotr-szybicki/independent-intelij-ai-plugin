@@ -7,5 +7,6 @@ internal interface ChatSideConversation {
         filePath: String?,
         extension: String,
         lineRange: String,
+        subChat: Boolean,
     )
 }

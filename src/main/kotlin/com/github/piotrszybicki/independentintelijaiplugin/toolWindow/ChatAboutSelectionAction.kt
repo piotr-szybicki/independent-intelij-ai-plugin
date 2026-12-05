@@ -8,9 +8,10 @@ import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.util.IconLoader
 
-class ChatAboutSelectionAction :
-    AnAction(
-        "Open a Side Chat",
+open class ChatAboutSelectionAction(
+    private val subChat: Boolean = false,
+) : AnAction(
+        if (subChat) "Open Sub-chat" else "Open in New Chat",
         "Start a new AI chat about the selected code",
         IconLoader.getIcon("/icons/chatAboutCode.svg", ChatAboutSelectionAction::class.java),
     ) {
@@ -49,6 +50,14 @@ class ChatAboutSelectionAction :
         val endLine = document.getLineNumber(selectionModel.selectionEnd) + 1
         val lineRange = if (startLine == endLine) "line $startLine" else "lines $startLine-$endLine"
 
-        ChatToolWindowFactory.openSideChat(project, selectedText, displayPath, virtualFile?.url, extension, lineRange)
+        ChatToolWindowFactory.openSideChat(
+            project,
+            selectedText,
+            displayPath,
+            virtualFile?.url,
+            extension,
+            lineRange,
+            subChat,
+        )
     }
 }

@@ -42,6 +42,7 @@ import com.github.piotrszybicki.independentintelijaiplugin.tools.AskTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.RunShellCommandTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.SummarizeTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.ToolCatalog
+import com.github.piotrszybicki.independentintelijaiplugin.tools.WebFetch
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -52,6 +53,7 @@ import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.wm.ToolWindow
@@ -96,6 +98,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
             filePath: String?,
             extension: String,
             lineRange: String,
+            subChat: Boolean = false,
         ) {
             val toolWindow =
                 com.intellij.openapi.wm.ToolWindowManager
@@ -106,7 +109,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 toolWindow.contentManager.contents.firstOrNull { it.component === panel.component }?.let {
                     toolWindow.contentManager.setSelectedContent(it)
                 }
-                panel.startSideChat(code, displayPath, filePath, extension, lineRange)
+                panel.startSideChat(code, displayPath, filePath, extension, lineRange, subChat)
             }
         }
 
@@ -363,7 +366,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
         private fun applyConversationTools(chosen: ConversationTools) {
             conversationTools = chosen
             toolsButton.set(chosen)
-            agentBanner.show(agentSession, toolsDescription())
+            agentBanner.show(agentSession, toolsDescription(), parentChatId ?: agentSession?.parentChatId)
         }
 
         // What is actually in force: this chat's own set when it has one, the agent's list otherwise.
@@ -452,6 +455,48 @@ class ChatToolWindowFactory : ToolWindowFactory {
                     "(press again with another file open to attach several)",
                 AllIcons.Actions.AddFile,
             ) { chatAttachments.attachFromEditor() }.apply { name = "chat.attachButton" }
+
+        private val webFetchButton =
+            JButton("Attach web page").apply {
+                name = "chat.webFetchButton"
+                toolTipText = "Fetch a public HTTPS page and attach its text"
+                addActionListener {
+                    val url =
+                        Messages.showInputDialog(
+                            project,
+                            "Enter a public HTTPS address:",
+                            "Attach Web Page",
+                            null,
+                        )
+                    if (!url.isNullOrBlank()) attachWebPage(url)
+                }
+            }
+
+        private fun attachWebPage(url: String) {
+            val targetChat = chatId
+            webFetchButton.isEnabled = false
+            statusLabel.text = "Fetching web page..."
+            ApplicationManager.getApplication().executeOnPooledThread {
+                val result = runCatching { WebFetch.fetch(url) }
+                ApplicationManager.getApplication().invokeLater(
+                    {
+                        webFetchButton.isEnabled = true
+                        if (chatId != targetChat) return@invokeLater
+                        result.fold(
+                            onSuccess = { page ->
+                                chatAttachments.add(
+                                    body = "Web page: ${page.url}\n\n${page.text}",
+                                    summary = "Web page: ${page.url}",
+                                    filePath = null,
+                                )
+                            },
+                            onFailure = { statusLabel.text = "Could not fetch page: ${it.message}" },
+                        )
+                    },
+                    project.disposed,
+                )
+            }
+        }
 
         private val statusLabel =
             JBLabel(" ").apply {
@@ -551,6 +596,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 add(
                     JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(8), 0)).apply {
                         isOpaque = false
+                        add(webFetchButton)
                         add(attachButton)
                         add(sendButton)
                     },
@@ -752,7 +798,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 session?.let {
                     known ?: AgentCatalog.find(project, it.agentName) ?: AgentCatalog.placeholderFor(it.agentName)
                 }
-            agentBanner.show(session, toolsDescription())
+            agentBanner.show(session, toolsDescription(), parentChatId ?: session?.parentChatId)
             transcript.onReturnSummary = if (session?.parentChatId == null) null else ::returnSummary
         }
 
@@ -1906,8 +1952,29 @@ class ChatToolWindowFactory : ToolWindowFactory {
             filePath: String?,
             extension: String,
             lineRange: String,
+            subChat: Boolean,
         ) {
-            if (!selectionFitsSideChat(code) || !beginSideChat()) return
+            if (!selectionFitsSideChat(code)) return
+            if (!sendButton.isEnabled) {
+                statusLabel.text = "Wait for the current reply to finish before switching chats."
+                return
+            }
+            if (subChat && (rows.isEmpty() || history.isEmpty())) {
+                statusLabel.text = "Start a conversation before opening a sub-chat."
+                return
+            }
+            val parentId = chatId.takeIf { subChat }
+            val configuration = providerBar.configurationName
+            val model = providerBar.modelName
+            val tools = conversationTools
+            saveCurrentChat(active = false, background = false)
+            resetConversation()
+            parentChatId = parentId
+            if (subChat) {
+                providerBar.setSelection(configuration, model)
+                applyConversationTools(tools)
+            }
+            input.text = ""
             chatAttachments.startSideChat(code, displayPath, filePath, extension, lineRange)
             input.requestFocusInWindow()
         }
@@ -1937,6 +2004,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
             saveCurrentChat(active = false, background = false)
             resetConversation()
             parentChatId = parent
+            agentBanner.show(agentSession, toolsDescription(), parentChatId)
             statusLabel.text = " "
             input.text = ""
             return true
