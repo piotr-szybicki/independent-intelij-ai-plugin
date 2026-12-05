@@ -14,7 +14,7 @@ internal class AgentBanner(
     private val onOpenParent: (String) -> Unit,
     onOpenSpec: () -> Unit,
 ) {
-    private var session: AgentSession? = null
+    private var parentChatId: String? = null
 
     private val label =
         JBLabel().apply {
@@ -26,7 +26,7 @@ internal class AgentBanner(
         CardButton(
             "Back to the chat that started it",
             "Open the chat this agent was handed off from",
-        ) { session?.parentChatId?.let(onOpenParent) }.apply {
+        ) { parentChatId?.let(onOpenParent) }.apply {
             component.name = "chat.parentChatButton"
         }
 
@@ -59,15 +59,16 @@ internal class AgentBanner(
     fun show(
         session: AgentSession?,
         tools: String? = null,
+        parentId: String? = session?.parentChatId,
     ) {
-        this.session = session
-        if (session == null) {
+        parentChatId = parentId
+        if (session == null && parentId == null) {
             component.isVisible = false
         } else {
-            label.text = "Agent chat — @${session.agentName}"
+            label.text = if (session == null) "Sub-chat" else "Agent chat - @${session.agentName}"
             label.toolTipText = tools?.let { "Tools in this chat: $it" }
-            parentChat.isVisible = session.parentChatId != null
-            spec.isVisible = session.specPath != null
+            parentChat.isVisible = parentId != null
+            spec.isVisible = session?.specPath != null
             component.isVisible = true
         }
         component.revalidate()

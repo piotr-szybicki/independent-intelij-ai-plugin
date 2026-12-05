@@ -98,6 +98,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
             filePath: String?,
             extension: String,
             lineRange: String,
+            subChat: Boolean = false,
         ) {
             val toolWindow =
                 com.intellij.openapi.wm.ToolWindowManager
@@ -108,7 +109,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 toolWindow.contentManager.contents.firstOrNull { it.component === panel.component }?.let {
                     toolWindow.contentManager.setSelectedContent(it)
                 }
-                panel.startSideChat(code, displayPath, filePath, extension, lineRange)
+                panel.startSideChat(code, displayPath, filePath, extension, lineRange, subChat)
             }
         }
 
@@ -365,7 +366,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
         private fun applyConversationTools(chosen: ConversationTools) {
             conversationTools = chosen
             toolsButton.set(chosen)
-            agentBanner.show(agentSession, toolsDescription())
+            agentBanner.show(agentSession, toolsDescription(), parentChatId ?: agentSession?.parentChatId)
         }
 
         // What is actually in force: this chat's own set when it has one, the agent's list otherwise.
@@ -797,7 +798,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
                 session?.let {
                     known ?: AgentCatalog.find(project, it.agentName) ?: AgentCatalog.placeholderFor(it.agentName)
                 }
-            agentBanner.show(session, toolsDescription())
+            agentBanner.show(session, toolsDescription(), parentChatId ?: session?.parentChatId)
             transcript.onReturnSummary = if (session?.parentChatId == null) null else ::returnSummary
         }
 
@@ -1951,8 +1952,29 @@ class ChatToolWindowFactory : ToolWindowFactory {
             filePath: String?,
             extension: String,
             lineRange: String,
+            subChat: Boolean,
         ) {
-            if (!selectionFitsSideChat(code) || !beginSideChat()) return
+            if (!selectionFitsSideChat(code)) return
+            if (!sendButton.isEnabled) {
+                statusLabel.text = "Wait for the current reply to finish before switching chats."
+                return
+            }
+            if (subChat && (rows.isEmpty() || history.isEmpty())) {
+                statusLabel.text = "Start a conversation before opening a sub-chat."
+                return
+            }
+            val parentId = chatId.takeIf { subChat }
+            val configuration = providerBar.configurationName
+            val model = providerBar.modelName
+            val tools = conversationTools
+            saveCurrentChat(active = false, background = false)
+            resetConversation()
+            parentChatId = parentId
+            if (subChat) {
+                providerBar.setSelection(configuration, model)
+                applyConversationTools(tools)
+            }
+            input.text = ""
             chatAttachments.startSideChat(code, displayPath, filePath, extension, lineRange)
             input.requestFocusInWindow()
         }
@@ -1982,6 +2004,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
             saveCurrentChat(active = false, background = false)
             resetConversation()
             parentChatId = parent
+            agentBanner.show(agentSession, toolsDescription(), parentChatId)
             statusLabel.text = " "
             input.text = ""
             return true

@@ -31,8 +31,10 @@ class WebFetchTool : AICodingAgentTool {
         return try {
             val page = WebFetch.fetch(url)
             "Source: ${page.url}\n\n${page.text}"
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            "Error: ${e.message ?: "Unable to fetch page."}"
         } catch (e: Exception) {
-            if (e is InterruptedException) Thread.currentThread().interrupt()
             "Error: ${e.message ?: "Unable to fetch page."}"
         }
     }

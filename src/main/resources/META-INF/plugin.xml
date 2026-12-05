@@ -45,10 +45,18 @@
     <actions>
         <action id="AICodingAgent.OpenSideChat"
                 class="com.github.piotrszybicki.independentintelijaiplugin.toolWindow.ChatAboutSelectionAction"
-                text="Open a Side Chat"
+                text="Open in New Chat"
                 description="Start a new AI chat about the selected code"
                 icon="/icons/chatAboutCode.svg">
             <add-to-group group-id="Floating.CodeToolbar" anchor="last"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+        <action id="AICodingAgent.OpenSelectionSubChat"
+                class="com.github.piotrszybicki.independentintelijaiplugin.toolWindow.OpenSelectionSubChatAction"
+                text="Open Sub-chat"
+                description="Start a sub-chat about the selected code"
+                icon="/icons/chatAboutCode.svg">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
         </action>
     </actions>
 </idea-plugin>
