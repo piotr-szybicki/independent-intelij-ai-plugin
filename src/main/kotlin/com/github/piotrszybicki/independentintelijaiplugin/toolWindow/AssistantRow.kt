@@ -1,6 +1,7 @@
 package com.github.piotrszybicki.independentintelijaiplugin.toolWindow
 
 import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.project.Project
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
@@ -9,6 +10,7 @@ import javax.swing.ScrollPaneConstants
 
 internal class AssistantRow(
     private val markdown: String,
+    project: Project? = null,
     onCopyCode: (String) -> Unit = { CopyPasteManager.getInstance().setContents(StringSelection(it)) },
     onSideChat: (String) -> Unit = {},
     onPasteCommand: (String) -> Unit = {},
@@ -26,8 +28,9 @@ internal class AssistantRow(
 
     init {
         val blocks = ShellCommandBlocks(markdown)
-        body.setHtml(blocks.html)
+        body.setHtml(blocks.html) { ShellCommandBlocks(markdown).html }
         body.installSideChatMenu(onSideChat)
+        ChatFileLinks.install(body, project)
         val controls = ShellCodeControls(body, blocks.contents, onCopyCode, onPasteCommand)
         body.layoutControls = controls::layout
         scrollPane.viewport.addChangeListener { controls.layout() }

@@ -1,7 +1,10 @@
 package com.github.piotrszybicki.independentintelijaiplugin.toolWindow
 
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.editor.colors.EditorColorsListener
 import com.intellij.openapi.editor.colors.EditorColorsManager
+import com.intellij.openapi.util.Disposer
 import com.intellij.util.ui.HTMLEditorKitBuilder
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -25,7 +28,11 @@ internal fun chatCodeFontName(): String {
 internal class HtmlTextPane(
     private val allowHorizontalOverflow: Boolean = false,
 ) : JEditorPane("text/html", "") {
+    private var initialized = false
     private var fixedWidth = -1
+    private var lastHtml: String? = null
+    private var htmlProvider: (() -> String)? = null
+    private var colorListenerDisposable: Disposable? = null
     var layoutControls: (() -> Unit)? = null
 
     override fun doLayout() {
@@ -43,18 +50,74 @@ internal class HtmlTextPane(
         font = JBFont.label()
         foreground = ChatColors.foreground
         addStyles(kit.styleSheet)
+        initialized = true
+    }
+
+    override fun updateUI() {
+        super.updateUI()
+        if (!initialized) return
+        refreshTheme()
+    }
+
+    override fun addNotify() {
+        super.addNotify()
+        subscribeColorChanges()
+    }
+
+    override fun removeNotify() {
+        unsubscribeColorChanges()
+        super.removeNotify()
+    }
+
+    private fun subscribeColorChanges() {
+        if (colorListenerDisposable != null) return
+        val app = ApplicationManager.getApplication() ?: return
+        val disposable = Disposer.newDisposable("HtmlTextPaneColors")
+        colorListenerDisposable = disposable
+        app.messageBus.connect(disposable).subscribe(
+            EditorColorsManager.TOPIC,
+            EditorColorsListener { refreshTheme() },
+        )
+    }
+
+    private fun unsubscribeColorChanges() {
+        colorListenerDisposable?.let(Disposer::dispose)
+        colorListenerDisposable = null
+    }
+
+    private fun refreshTheme() {
+        val kit = HTMLEditorKitBuilder().withWordWrapViewFactory().build()
+        addStyles(kit.styleSheet)
+        val updatedHtml = htmlProvider?.invoke() ?: lastHtml
+        lastHtml = updatedHtml
+        editorKit = kit
+        font = JBFont.label()
+        foreground = ChatColors.foreground
+        if (updatedHtml != null) {
+            text = "<html><body>$updatedHtml</body></html>"
+        }
+        reflow()
+        repaint()
     }
 
     private fun addStyles(sheet: StyleSheet) {
         val codeFont = chatCodeFontName()
         val codeBackground = ChatColors.hex(ChatColors.codeBackground)
         val codeBorder = "1px solid ${ChatColors.hex(ChatColors.aiBubbleBorder)}"
+        val headingColor = ChatColors.hex(ChatColors.heading)
+        val quoteBorder = "${JBUI.scale(3)}px solid ${ChatColors.hex(ChatColors.quoteBorder)}"
+        val quoteBg = ChatColors.hex(ChatColors.quoteBackground)
+        val mutedColor = ChatColors.hex(ChatColors.muted)
         sheet.addRule("body { margin: 0; padding: 0; }")
         sheet.addRule("p { margin: 0 0 ${JBUI.scale(6)}px 0; }")
         sheet.addRule("ul, ol { margin: ${JBUI.scale(4)}px 0 ${JBUI.scale(6)}px ${JBUI.scale(18)}px; }")
         sheet.addRule("li { margin: ${JBUI.scale(2)}px 0; }")
-        sheet.addRule("h1, h2, h3, h4 { margin: ${JBUI.scale(10)}px 0 ${JBUI.scale(4)}px 0; }")
+        sheet.addRule("h1, h2, h3, h4 { color: $headingColor; margin: ${JBUI.scale(10)}px 0 ${JBUI.scale(4)}px 0; }")
         sheet.addRule("a { color: ${ChatColors.hex(ChatColors.accent)}; }")
+        sheet.addRule(
+            "blockquote { margin: ${JBUI.scale(6)}px 0; padding: ${JBUI.scale(4)}px ${JBUI.scale(10)}px; " +
+                "border-left: $quoteBorder; background-color: $quoteBg; color: $mutedColor; }",
+        )
         sheet.addRule("div.shell-code-wrapper { margin: ${JBUI.scale(14)}px 0 ${JBUI.scale(6)}px; }")
         sheet.addRule(
             "pre.shell-code-block { margin: 0; border: $codeBorder; " +
@@ -67,11 +130,24 @@ internal class HtmlTextPane(
         )
         sheet.addRule("table { margin: ${JBUI.scale(6)}px 0; border-spacing: 0; }")
         sheet.addRule("td, th { border: $codeBorder; padding: ${JBUI.scale(3)}px ${JBUI.scale(6)}px; }")
-        sheet.addRule("th { background-color: $codeBackground; }")
+        sheet.addRule("th { background-color: $codeBackground; color: $headingColor; }")
     }
 
     fun setHtml(html: String) {
+        htmlProvider = null
+        lastHtml = html
         text = "<html><body>$html</body></html>"
+        reflow()
+    }
+
+    fun setHtml(
+        initialHtml: String? = null,
+        provider: () -> String,
+    ) {
+        htmlProvider = provider
+        val resolved = initialHtml ?: provider()
+        lastHtml = resolved
+        text = "<html><body>$resolved</body></html>"
         reflow()
     }
 

@@ -24,6 +24,11 @@ internal object ChatColors {
     val cardHover: Color get() = mix(background, foreground, 0.10)
     val cardBorder: Color get() = mix(background, foreground, 0.14)
     val codeBackground: Color get() = mix(background, foreground, 0.07)
+    val heading: Color get() = mix(foreground, accent, if (JBColor.isBright()) 0.28 else 0.22)
+    val inlineCodeBackground: Color get() = mix(background, accent, if (JBColor.isBright()) 0.10 else 0.18)
+    val inlineCodeForeground: Color get() = JBColor(0x0B4F6C, 0x73B7F0)
+    val quoteBackground: Color get() = mix(background, foreground, 0.04)
+    val quoteBorder: Color get() = mix(background, accent, if (JBColor.isBright()) 0.45 else 0.55)
 
     fun mix(
         base: Color,

@@ -2,12 +2,16 @@ package com.github.piotrszybicki.independentintelijaiplugin.toolWindow
 
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.util.IconLoader
+import com.intellij.ui.components.JBLabel
 import com.intellij.util.IconUtil
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import java.awt.Rectangle
 import java.awt.Shape
+import javax.swing.BorderFactory
 import javax.swing.Icon
 import javax.swing.JButton
+import javax.swing.JLabel
 import javax.swing.SwingConstants
 import javax.swing.text.SimpleAttributeSet
 import javax.swing.text.View
@@ -20,6 +24,11 @@ internal class ShellCodeControls(
     onCopy: (String) -> Unit,
     onPaste: (String) -> Unit,
 ) {
+    private val badges: List<JLabel?> =
+        commands.map { block ->
+            block.language.takeIf { it.isNotEmpty() }?.let(::languageBadge)
+        }
+
     private val buttons =
         commands.map { block ->
             buildList {
@@ -37,6 +46,7 @@ internal class ShellCodeControls(
 
     init {
         pane.layout = null
+        badges.filterNotNull().forEach(pane::add)
         buttons.flatten().forEach(pane::add)
     }
 
@@ -50,13 +60,26 @@ internal class ShellCodeControls(
         val gap = JBUI.scale(4)
         buttons.forEachIndexed { index, controls ->
             val block = blocks[index]
+            val badge = badges[index]
             controls.forEach { it.isVisible = block != null }
             if (block != null) {
                 val right = minOf(block.x + block.width, pane.visibleRect.maxX.toInt()) - JBUI.scale(6)
+                val buttonsLeft = right - controls.size * size - (controls.size - 1) * gap
                 controls.forEachIndexed { position, button ->
-                    val left = right - controls.size * size - (controls.size - 1) * gap
-                    button.setBounds(left + position * (size + gap), block.y - size / 2, size, size)
+                    button.setBounds(buttonsLeft + position * (size + gap), block.y - size / 2, size, size)
                 }
+                if (badge != null) {
+                    val pref = badge.preferredSize
+                    val badgeHeight = maxOf(pref.height, JBUI.scale(18))
+                    val badgeLeft = maxOf(block.x, pane.visibleRect.x) + JBUI.scale(6)
+                    val fits = badgeLeft + pref.width + gap <= buttonsLeft
+                    badge.isVisible = fits
+                    if (fits) {
+                        badge.setBounds(badgeLeft, block.y - badgeHeight / 2, pref.width, badgeHeight)
+                    }
+                }
+            } else {
+                badge?.isVisible = false
             }
         }
     }
@@ -88,6 +111,30 @@ internal class ShellCodeControls(
             locate(view.getView(index), child, blocks)
         }
     }
+
+    private fun languageBadge(language: String): JLabel =
+        object : JBLabel(language) {
+            init {
+                isOpaque = true
+                styleBadge()
+            }
+
+            override fun updateUI() {
+                super.updateUI()
+                styleBadge()
+            }
+
+            private fun styleBadge() {
+                font = JBFont.small()
+                foreground = ChatColors.muted
+                background = ChatColors.codeBackground
+                border =
+                    BorderFactory.createCompoundBorder(
+                        JBUI.Borders.customLine(ChatColors.aiBubbleBorder),
+                        JBUI.Borders.empty(1, 6),
+                    )
+            }
+        }
 
     private fun button(
         icon: Icon,
