@@ -5,7 +5,6 @@ import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import javax.swing.JPanel
-import javax.swing.event.HyperlinkEvent
 
 internal class UserRow(
     markdown: String,
@@ -47,22 +46,12 @@ internal class UserRow(
         border = JBUI.Borders.emptyLeft(ChatMetrics.bubbleIndent)
         val renderedMarkdown =
             project?.let { AttachmentFileLink.linkLegacyMarkers(it, markdown) } ?: markdown
-        body.setHtml(
-            MarkdownRenderer.toHtml(
-                MarkdownRenderer.normalizeQuoteFences(renderedMarkdown),
-            ),
-        )
-        body.installSideChatMenu(onSideChat)
-        body.addHyperlinkListener { event ->
-            val href = event.description ?: return@addHyperlinkListener
-            if (
-                event.eventType == HyperlinkEvent.EventType.ACTIVATED &&
-                project != null &&
-                AttachmentFileLink.isFileLink(href)
-            ) {
-                AttachmentFileLink.open(project, href)
-            }
+        val normalizedMarkdown = MarkdownRenderer.normalizeQuoteFences(renderedMarkdown)
+        body.setHtml {
+            MarkdownRenderer.toHtml(normalizedMarkdown)
         }
+        body.installSideChatMenu(onSideChat)
+        ChatFileLinks.install(body, project)
         add(bubble, BorderLayout.CENTER)
     }
 

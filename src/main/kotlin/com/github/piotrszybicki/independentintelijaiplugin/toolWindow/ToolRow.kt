@@ -213,7 +213,7 @@ internal class ToolRow(
 
     private fun loadDetails() {
         detailsLoaded = true
-        detailPane.setHtml("<pre>${escapeHtml(details)}</pre>")
+        detailPane.setHtml { "<pre>${CodeSyntaxHighlighter.highlightToolDetails(details)}</pre>" }
         if (availableWidth > 0) detailPane.applyWidth(detailWidth(availableWidth))
     }
 
@@ -228,6 +228,4 @@ internal class ToolRow(
         val what = summary.trim().replace('`', '\'')
         return if (what.isEmpty()) "> 🔧 `$toolName`" else "> 🔧 `$toolName` — $what"
     }
-
-    private fun escapeHtml(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 }

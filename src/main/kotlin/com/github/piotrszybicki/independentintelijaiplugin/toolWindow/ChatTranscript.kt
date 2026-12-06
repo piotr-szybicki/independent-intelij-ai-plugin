@@ -161,6 +161,7 @@ internal class ChatTranscript(
         intoAiTurn(
             AssistantRow(
                 markdown,
+                project = project,
                 onSideChat = onSideChat,
                 onPasteCommand = { command -> TerminalCommandPaste.paste(project, command) },
             ),

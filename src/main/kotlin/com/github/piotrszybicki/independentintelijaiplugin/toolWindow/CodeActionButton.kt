@@ -16,6 +16,7 @@ internal class CodeActionButton(
     private val feedbackTooltip: String = if (originalTooltip == "Copy code") "Copied" else "Opening terminal…",
     action: () -> Unit,
 ) : JButton(originalIcon) {
+    private var initialized = false
     private var feedbackStarted = 0L
     private val feedbackTimer = Timer(16) { animateFeedback() }
     private val confirmationIcon =
@@ -57,6 +58,14 @@ internal class CodeActionButton(
             toolTipText = feedbackTooltip
             animateFeedback()
             feedbackTimer.restart()
+        }
+        initialized = true
+    }
+
+    override fun updateUI() {
+        super.updateUI()
+        if (initialized && !feedbackTimer.isRunning) {
+            resetFeedback()
         }
     }
 
