@@ -1,0 +1,462 @@
+package com.github.piotrszybicki.independentintelijaiplugin.toolWindow
+
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgent
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentEndpoint
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentTool
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentUsage
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ChatMessage
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.HistoryCompaction
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ReasoningOptions
+import com.github.piotrszybicki.independentintelijaiplugin.settings.AICodingAgentSettingsState
+import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfigurations
+import com.github.piotrszybicki.independentintelijaiplugin.tools.AskTool
+import com.github.piotrszybicki.independentintelijaiplugin.tools.SummarizeTool
+import com.google.gson.JsonObject
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.project.Project
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal class TurnCoordinator(
+    private val project: Project,
+    private val agent: AICodingAgent,
+    private val ledger: TranscriptLedger,
+    private val askTool: AskTool?,
+    private val summarizeTool: SummarizeTool?,
+    private val resolveTools: () -> List<AICodingAgentTool>,
+    private val currentSession: () -> ConversationSession,
+    private val providerBar: ProviderBar,
+    private val callbacks: Callbacks,
+) {
+    interface Callbacks {
+        fun onBusyChanged(busy: Boolean)
+
+        fun onUsageAdded(reported: AICodingAgentUsage)
+
+        fun onContextUpdated(
+            usedTokens: Int,
+            windowTokens: Int,
+        )
+
+        fun saveCurrentChat(active: Boolean = true)
+    }
+
+    private class ActiveTurn(
+        val session: ConversationSession,
+        val costTracker: TurnCostTracker = TurnCostTracker().apply { begin() },
+    ) {
+        val chatId: String get() = session.id
+        val cancelled = AtomicBoolean(false)
+
+        @Volatile
+        var releasedBusy = false
+
+        @Volatile
+        var future: Future<*>? = null
+
+        var questionFuture: CompletableFuture<String?>? = null
+        var questionHandle: TranscriptInteractiveCards.QuestionHandle? = null
+
+        fun cancelQuestion() {
+            val pending = questionFuture
+            val handle = questionHandle
+            questionFuture = null
+            questionHandle = null
+            if (pending != null && (pending.complete(null) || pending.getNow(null) == null)) {
+                handle?.cancel()
+            }
+        }
+    }
+
+    private val log = Logger.getInstance(TurnCoordinator::class.java)
+    private var activeTurn: ActiveTurn? = null
+
+    private val withheldOutputs =
+        WithheldOutputController(
+            project = project,
+            isBusy = { isBusy },
+            messages = { currentSession().messages },
+            setTurnContinuable = { ledger.recordEvent(TranscriptTurnSink.Event.TurnContinuable(it)) },
+            showError = { ledger.recordEvent(TranscriptTurnSink.Event.Error(it)) },
+            onContinueTurn = { continueTurn() },
+        )
+
+    val isBusy: Boolean
+        get() = activeTurn?.let { !it.releasedBusy } == true
+
+    fun startTurn(sizeBeforeTurn: Int) {
+        val session = currentSession()
+        val running = ActiveTurn(session)
+        activeTurn = running
+        callbacks.onBusyChanged(true)
+        ledger.failure.clearRequestFailure()
+        withheldOutputs.settleAll()
+        ledger.recordEvent(TranscriptTurnSink.Event.LiveCost(null))
+
+        val configurationName = providerBar.configurationName
+        val configuration =
+            AgentConfigurations
+                .getInstance(project)
+                .resolve(configurationName, providerBar.modelName)
+        val model = configuration.model
+        val maxTokens = maxOf(configuration.maxTokens, session.raisedMaxTokens)
+        val maxIterations = AICodingAgentSettingsState.getInstance().state.maxIterations
+        val outputDefaults = AgentConfigurations.getInstance(project).conversationDefaults().defaults
+        val contextWindow = configuration.contextWindowTokens
+        val agentPrompt = session.activeAgent?.prompt.orEmpty()
+
+        askTool?.bind { question, answers -> presentQuestion(running, question, answers) }
+        summarizeTool?.bind(resolveTools(), session.id, configurationName)
+
+        running.future =
+            ApplicationManager.getApplication().executeOnPooledThread {
+                val endpoint = AICodingAgentEndpoint.from(configuration)
+                if (endpoint.token.isBlank()) {
+                    ApplicationManager.getApplication().invokeLater({
+                        if (!isStillCurrentChat(running)) return@invokeLater
+                        val dropped = session.rollbackMessagesTo(sizeBeforeTurn)
+                        if (activeTurn === running) {
+                            activeTurn = null
+                            callbacks.onBusyChanged(false)
+                        }
+                        offerRetry(sizeBeforeTurn, dropped)
+                        ChatDialogs.promptForMissingApiKey(project, configuration)
+                    }, project.disposed)
+                    return@executeOnPooledThread
+                }
+
+                try {
+                    val reasoning = ReasoningOptions.from(configuration)
+                    agent.run(
+                        endpoint = endpoint,
+                        model = model,
+                        maxTokens = maxTokens,
+                        maxIterations = maxIterations,
+                        contextWindowTokens = contextWindow,
+                        history = session.messages,
+                        listener = createListener(running, model),
+                        isCancelled = running.cancelled::get,
+                        reasoning = reasoning,
+                        conversationId = session.id,
+                        maxToolOutputTokens = outputDefaults.maxToolOutputTokens,
+                        checkToolOutputTokens = outputDefaults.checkToolOutputTokens,
+                        meter = session.contextMeter,
+                        agentPrompt = agentPrompt,
+                    )
+                    ApplicationManager.getApplication().invokeLater({ endTurn(running) }, project.disposed)
+                } catch (e: Throwable) {
+                    log.warn("The turn failed", e)
+                    val message = if (running.cancelled.get()) null else e.message ?: "The request failed."
+                    ApplicationManager.getApplication().invokeLater({
+                        if (message != null && isStillCurrentChat(running)) {
+                            reportTurnFailure(session, sizeBeforeTurn, message)
+                        }
+                        endTurn(running)
+                    }, project.disposed)
+                }
+            }
+    }
+
+    fun cancelTurn() {
+        val running = activeTurn ?: return
+        if (running.releasedBusy) return
+        if (!running.cancelled.compareAndSet(false, true)) return
+
+        running.releasedBusy = true
+        running.cancelQuestion()
+        running.future?.cancel(true)
+        if (isStillCurrentChat(running)) {
+            ledger.recordEvent(TranscriptTurnSink.Event.Error("Stopped. The reply is incomplete."))
+        }
+        callbacks.onBusyChanged(false)
+    }
+
+    fun continueTurn() {
+        if (isBusy) return
+        startTurn(currentSession().messages.size)
+    }
+
+    fun resetTransientState(cancelActive: Boolean = false) {
+        if (cancelActive) {
+            val running = activeTurn
+            activeTurn = null
+            if (running != null) {
+                running.cancelled.set(true)
+                running.releasedBusy = true
+                running.cancelQuestion()
+                running.future?.cancel(true)
+            }
+        }
+        withheldOutputs.clear()
+        ledger.recordEvent(TranscriptTurnSink.Event.LiveCost(null))
+    }
+
+    private fun isStillCurrentChat(running: ActiveTurn): Boolean = currentSession().id == running.chatId
+
+    private fun endTurn(running: ActiveTurn) {
+        val isLatestTurn = activeTurn === running
+        if (isLatestTurn) {
+            activeTurn = null
+        }
+        if (!isStillCurrentChat(running)) {
+            if (isLatestTurn) callbacks.onBusyChanged(false)
+            return
+        }
+        val costSnapshot = if (isLatestTurn) running.costTracker.take() else null
+        ledger.finishTurn(costSnapshot)
+        if (isLatestTurn) {
+            callbacks.onBusyChanged(false)
+        }
+        callbacks.saveCurrentChat(active = true)
+    }
+
+    private fun reportTurnFailure(
+        session: ConversationSession,
+        sizeBeforeTurn: Int,
+        message: String,
+    ) {
+        runCatching {
+            val dropped =
+                if (session.messages.size <= sizeBeforeTurn + 1) {
+                    session.rollbackMessagesTo(sizeBeforeTurn)
+                } else {
+                    emptyList()
+                }
+            val display =
+                if (dropped.isEmpty()) {
+                    "Sending the last round of tool results failed: $message"
+                } else {
+                    message
+                }
+            ledger.recordEvent(TranscriptTurnSink.Event.Error(display))
+            offerRetry(sizeBeforeTurn, dropped)
+        }.onFailure { log.warn("Could not report the failure in the transcript", it) }
+    }
+
+    private fun offerRetry(
+        sizeBeforeTurn: Int,
+        dropped: List<ChatMessage>,
+    ) {
+        ledger.failure.markRequestFailed { retryTurn(sizeBeforeTurn, dropped) }
+    }
+
+    private fun retryTurn(
+        sizeBeforeTurn: Int,
+        dropped: List<ChatMessage>,
+    ) {
+        if (isBusy) return
+        val messages = currentSession().messages
+        if (dropped.isNotEmpty() && messages.size == sizeBeforeTurn) {
+            messages.addAll(dropped)
+            startTurn(sizeBeforeTurn)
+        } else {
+            startTurn(messages.size)
+        }
+    }
+
+    private fun presentQuestion(
+        running: ActiveTurn,
+        question: String,
+        answers: List<String>,
+    ): String? {
+        val result = CompletableFuture<String?>()
+        ApplicationManager.getApplication().invokeLater({
+            if (result.isDone || running.cancelled.get() || !isStillCurrentChat(running)) return@invokeLater
+            running.questionFuture = result
+            running.questionHandle =
+                ledger.presentQuestion(question, answers) { answer ->
+                    if (result.complete(answer)) {
+                        running.questionFuture = null
+                        running.questionHandle = null
+                        callbacks.saveCurrentChat(active = true)
+                    }
+                }
+            callbacks.saveCurrentChat(active = true)
+        }, project.disposed)
+        return try {
+            result.get()
+        } catch (_: InterruptedException) {
+            result.complete(null)
+            ApplicationManager.getApplication().invokeLater({
+                if (running.questionFuture === result) running.cancelQuestion()
+            }, project.disposed)
+            Thread.currentThread().interrupt()
+            null
+        }
+    }
+
+    private fun createListener(
+        running: ActiveTurn,
+        model: String,
+    ): AICodingAgent.Listener =
+        object : AICodingAgent.Listener {
+            override fun onAssistantText(text: String) {
+                if (text.isBlank()) return
+                onEdtIfCurrent(running) {
+                    ledger.recordEvent(TranscriptTurnSink.Event.AssistantText(text))
+                }
+            }
+
+            override fun onThinking(summary: String) {
+                onEdtIfCurrent(running) {
+                    ledger.recordEvent(TranscriptTurnSink.Event.Thinking(summary))
+                }
+            }
+
+            override fun onUsage(usage: AICodingAgentUsage) {
+                onEdtIfCurrent(running) {
+                    callbacks.onUsageAdded(usage)
+                    val total = running.costTracker.add(model, usage) ?: return@onEdtIfCurrent
+                    ledger.recordEvent(
+                        TranscriptTurnSink.Event.LiveCost(
+                            TurnCostTracker.label(total),
+                            TurnCostTracker.tooltip(running.costTracker.model, running.costTracker.requests),
+                        ),
+                    )
+                }
+            }
+
+            override fun onCompacted(result: HistoryCompaction.Result) {
+                onEdtIfCurrent(running) {
+                    ledger.recordEvent(TranscriptTurnSink.Event.Compaction(result))
+                }
+            }
+
+            override fun onContext(
+                usedTokens: Int,
+                windowTokens: Int,
+            ) {
+                onEdtIfCurrent(running) {
+                    callbacks.onContextUpdated(usedTokens, windowTokens)
+                }
+            }
+
+            override fun onToolStarted(
+                call: AICodingAgent.ToolCallId,
+                name: String,
+                input: JsonObject,
+                interruptible: Boolean,
+            ) {
+                onEdtIfCurrent(running) {
+                    ledger.status.setCancellable(interruptible)
+                    ledger.startToolCall(
+                        call.requestId,
+                        name,
+                        ToolSummary.summarize(input),
+                        ToolSummary.details(input, ""),
+                    )
+                }
+            }
+
+            override fun onToolCall(
+                call: AICodingAgent.ToolCallId,
+                name: String,
+                input: JsonObject,
+                result: String,
+                outcome: AICodingAgent.ToolOutcome,
+            ) {
+                onEdtIfCurrent(running) {
+                    ledger.status.setCancellable(true)
+                    val status =
+                        when (outcome) {
+                            AICodingAgent.ToolOutcome.OK -> ChatTranscript.ToolStatus.DONE
+                            AICodingAgent.ToolOutcome.FAILED -> ChatTranscript.ToolStatus.FAILED
+                            AICodingAgent.ToolOutcome.CANCELLED -> ChatTranscript.ToolStatus.CANCELLED
+                            AICodingAgent.ToolOutcome.TOO_LARGE -> ChatTranscript.ToolStatus.FAILED
+                        }
+                    val card =
+                        ledger.completeToolCall(
+                            requestId = call.requestId,
+                            name = name,
+                            summary = ToolSummary.summarize(input),
+                            details = ToolSummary.details(input, result),
+                            status = status,
+                        )
+                    if (outcome == AICodingAgent.ToolOutcome.TOO_LARGE && card != null) {
+                        withheldOutputs.track(call.toolUseId, card)
+                    }
+                }
+            }
+
+            override fun onMaxTokens(
+                limit: Int,
+                suggested: Int,
+            ): Int? {
+                var next: Int? = null
+                ApplicationManager.getApplication().invokeAndWait {
+                    if (isStillCurrentChat(running)) {
+                        next = askToContinue(running.session, limit, suggested)
+                    }
+                }
+                return next
+            }
+
+            override fun onMaxIterations(used: Int): Boolean {
+                if (running.cancelled.get()) return false
+                var extend = false
+                ApplicationManager.getApplication().invokeAndWait {
+                    if (isStillCurrentChat(running)) {
+                        extend = askToExtendIterations(used)
+                    }
+                }
+                return extend
+            }
+
+            override fun onToolOutputTooLarge(
+                name: String,
+                toolUseId: String,
+                output: String,
+                tokens: Int,
+                limit: Int,
+            ) {
+                onEdtIfCurrent(running) {
+                    withheldOutputs.offerApproval(name, toolUseId, output, tokens, limit)
+                }
+            }
+        }
+
+    private fun onEdtIfCurrent(
+        running: ActiveTurn,
+        block: () -> Unit,
+    ) {
+        ApplicationManager.getApplication().invokeLater({
+            if (isStillCurrentChat(running)) block()
+        }, project.disposed)
+    }
+
+    private fun askToContinue(
+        session: ConversationSession,
+        limit: Int,
+        suggested: Int,
+    ): Int? {
+        val next =
+            if (suggested > limit) {
+                ChatDialogs.confirmContinue(project, limit, suggested)
+            } else {
+                ChatDialogs.askForMaxTokens(project, limit)
+            }
+        if (next != null) session.raisedMaxTokens = next
+        val message =
+            when {
+                next == null -> "Response hit the max_tokens limit and is incomplete."
+                next != limit -> "Response hit the $limit-token limit — continuing at $next."
+                else -> "Response hit the max_tokens limit — continuing."
+            }
+        ledger.recordEvent(TranscriptTurnSink.Event.Error(message))
+        return next
+    }
+
+    private fun askToExtendIterations(used: Int): Boolean {
+        val extend = ToolCallLimitDialog.confirmExtendIterations(project, used)
+        val message =
+            if (extend) {
+                "Tool-call limit reached — continuing."
+            } else {
+                "Stopped after $used rounds of tool calls. The reply is incomplete."
+            }
+        ledger.recordEvent(TranscriptTurnSink.Event.Error(message))
+        return extend
+    }
+}
