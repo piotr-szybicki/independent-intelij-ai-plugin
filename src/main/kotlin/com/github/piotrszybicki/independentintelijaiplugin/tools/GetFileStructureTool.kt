@@ -25,14 +25,14 @@ open class GetFileStructureTool(
         private const val MAX_ERROR_CHARS = 500
     }
 
-    override val name = if (classMode) "get_class_sturcture" else "get_file_structure"
+    override val name = if (classMode) "get_class_structure" else "get_file_structure"
     override val description =
         if (classMode) {
             "Outline a source class from the project, libraries, or JDK, including declaration line ranges. " +
                 "Provide the fully qualified class name when available."
         } else {
             "Outline a non-source file by project-relative path, such as a configuration file. " +
-                "For Java, Kotlin, Python, and other source files, use get_class_sturcture instead."
+                "For Java, Kotlin, Python, and other source files, use get_class_structure instead."
         }
     override val inputSchema: JsonObject =
         JsonObject().apply {
@@ -213,7 +213,7 @@ open class GetFileStructureTool(
                 Source.Error(
                     "\"$className\" is ambiguous — ${resolution.candidates.size} classes match:\n" +
                         resolution.candidates.joinToString("\n") { "  ${it.qualifiedName} - ${it.virtualFile.path}" } +
-                        "\n\nAsk the user to choose a result using the ask tool, then call get_class_sturcture " +
+                        "\n\nAsk the user to choose a result using the ask tool, then call get_class_structure " +
                         "again with the chosen exact path as source_path.",
                 )
 
