@@ -4,6 +4,7 @@ import com.github.piotrszybicki.independentintelijaiplugin.changes.ChangeSession
 import com.intellij.diff.DiffContentFactory
 import com.intellij.diff.DiffManager
 import com.intellij.diff.requests.SimpleDiffRequest
+import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
@@ -86,7 +87,11 @@ internal class ChangesBar(
         revertButton.isEnabled = count > 0
 
         changedFilesList.removeAll()
-        if (count > 0) session.changedFiles().forEach { changedFilesList.add(changedFileRow(it)) }
+        if (count > 0) {
+            WriteIntentReadAction.run {
+                session.changedFiles().forEach { changedFilesList.add(changedFileRow(it)) }
+            }
+        }
         onRevalidate()
     }
 
@@ -143,39 +148,49 @@ internal class ChangesBar(
     }
 
     private fun openChangedFile(file: VirtualFile) {
-        if (session.isDeleted(file) || !file.isValid) {
-            onStatus("${file.name} is no longer there.")
-            return
+        WriteIntentReadAction.run {
+            if (session.isDeleted(file) || !file.isValid) {
+                onStatus("${file.name} is no longer there.")
+                return@run
+            }
+            val baseline = session.baselineFor(file)
+            val document = FileDocumentManager.getInstance().getDocument(file)
+            if (baseline == null || document == null) {
+                onStatus("Cannot show changes for ${file.name}.")
+                return@run
+            }
+            val factory = DiffContentFactory.getInstance()
+            DiffManager.getInstance().showDiff(
+                project,
+                SimpleDiffRequest(
+                    "AI changes: ${file.name}",
+                    factory.create(project, baseline, file.fileType),
+                    factory.create(project, document),
+                    "Before AI changes",
+                    "Current",
+                ),
+            )
         }
-        val baseline = session.baselineFor(file)
-        val document = FileDocumentManager.getInstance().getDocument(file)
-        if (baseline == null || document == null) {
-            onStatus("Cannot show changes for ${file.name}.")
-            return
-        }
-        val factory = DiffContentFactory.getInstance()
-        DiffManager.getInstance().showDiff(
-            project,
-            SimpleDiffRequest(
-                "AI changes: ${file.name}",
-                factory.create(project, baseline, file.fileType),
-                factory.create(project, document),
-                "Before AI changes",
-                "Current",
-            ),
-        )
     }
 
     private fun approveChanges() {
-        session.approveAll()
+        WriteIntentReadAction.run {
+            session.approveAll()
+        }
     }
 
     private fun revertChanges() {
-        val paths = session.changedPaths()
+        var paths: List<String> = emptyList()
+        WriteIntentReadAction.run {
+            paths = session.changedPaths()
+        }
         if (paths.isEmpty()) return
         if (!ChangeDialogs.confirmRevert(project, paths)) return
 
-        val failed = session.revertAll()
+        var failed: List<String> = emptyList()
+        WriteIntentReadAction.run {
+            failed = session.revertAll()
+        }
         if (failed.isNotEmpty()) {
             ChangeDialogs.showRevertFailure(project, failed)
         }
