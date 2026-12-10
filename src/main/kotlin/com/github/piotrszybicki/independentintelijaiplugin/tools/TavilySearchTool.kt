@@ -15,7 +15,7 @@ import java.net.URI
 class TavilySearchTool(
     private val project: Project,
 ) : AICodingAgentTool {
-    override val name = "web_serch"
+    override val name = "web_search"
     override val description =
         "Search the web for current information using Tavily. Results contain source URLs and excerpts."
     override val inputSchema =

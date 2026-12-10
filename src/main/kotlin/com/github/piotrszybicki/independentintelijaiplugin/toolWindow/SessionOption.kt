@@ -17,7 +17,7 @@ internal enum class SessionOption(
             "read_project_file",
             "read_library_class",
             "get_file_structure",
-            "get_class_sturcture",
+            "get_class_structure",
             "find_in_files",
             "find_by_name",
             "find_usages",

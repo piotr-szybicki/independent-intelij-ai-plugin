@@ -1,8 +1,6 @@
 # independent-intelij-ai-plugin
 
 ![Build](https://github.com/piotr-szybicki/independent-intelij-ai-plugin/workflows/Build/badge.svg)
-[![Version](https://img.shields.io/jetbrains/plugin/v/MARKETPLACE_ID.svg)](https://plugins.jetbrains.com/plugin/MARKETPLACE_ID)
-[![Downloads](https://img.shields.io/jetbrains/plugin/d/MARKETPLACE_ID.svg)](https://plugins.jetbrains.com/plugin/MARKETPLACE_ID)
 
 ## Checking and repairing edited files
 
@@ -30,13 +28,13 @@ The archive lands in `build/distributions/`, named from `rootProject.name` in
 — currently:
 
 ```
-build/distributions/IntelliJ Platform Plugin Template-0.0.1.zip
+build/distributions/independent-intelij-ai-plugin-1.0.2.zip
 ```
 
 Install that file into a real IDE with <kbd>Settings</kbd> > <kbd>Plugins</kbd> > <kbd>⚙️</kbd> >
 <kbd>Install Plugin from Disk…</kbd>, then restart. Remember the IDE only picks up
-`INTELIJ_AI_SETTINGS`, so set them as user environment
-variables rather than in a shell — an IDE launched from a desktop shortcut or Toolbox will not see a
+`INTELIJ_AI_SETTINGS`, so set it as a user environment
+variable rather than in a shell — an IDE launched from a desktop shortcut or Toolbox will not see a
 variable exported in your shell profile.
 
 ### Running it
@@ -75,7 +73,7 @@ message. Use the back button in the sub-chat to return to its parent.
 To let the assistant fetch pages itself, enable `web_fetch` in the chat's tools. It returns the extracted text as a tool result.
 ### Web search with Tavily
 
-Add `"tavily": { "token": "your-tavily-api-key" }` to the top-level JSON configuration, then enable `web_serch` in the plugin's tool settings or conversation tools. The token can alternatively reference an environment variable, for example `"$TAVILY_API_KEY"`. Search queries are sent to Tavily and may consume Tavily credits.
+Add `"tavily": { "token": "your-tavily-api-key" }` to the top-level JSON configuration, then enable `web_search` in the plugin's tool settings or conversation tools. The token can alternatively reference an environment variable, for example `"$TAVILY_API_KEY"`. Search queries are sent to Tavily and may consume Tavily credits.
 
 ### MCP servers
 
