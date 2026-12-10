@@ -1,6 +1,10 @@
 package com.github.piotrszybicki.independentintelijaiplugin.tools
 
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentTool
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalBroker
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalDecision
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalRequest
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ToolExecutionContext
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.intellij.build.BuildViewManager
@@ -16,15 +20,22 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.Disposer
 import com.intellij.task.ProjectTaskContext
 import com.intellij.task.ProjectTaskManager
+import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
 class RunActionTool(
     private val project: Project,
 ) : AICodingAgentTool {
+    @Volatile
+    private var approvalBroker: ApprovalBroker? = null
+
+    fun bindApprovalBroker(broker: ApprovalBroker?) {
+        approvalBroker = broker
+    }
+
     override val interruptible = false
 
     override val name = "run_action"
@@ -70,7 +81,12 @@ class RunActionTool(
             add("required", JsonArray().apply { add("action_id") })
         }
 
-    override fun execute(input: JsonObject): String {
+    override fun execute(input: JsonObject): String = execute(input, ToolExecutionContext("", "", ""))
+
+    override fun execute(
+        input: JsonObject,
+        context: ToolExecutionContext,
+    ): String {
         val actionId =
             input
                 .get("action_id")
@@ -88,8 +104,19 @@ class RunActionTool(
         val label = action.templatePresentation.text?.takeIf { it.isNotBlank() } ?: actionId
         val reason = input.get("reason")?.asString?.takeIf { it.isNotBlank() }
 
-        if (!confirm(actionId, label, reason)) {
-            return "The user declined to run this action. Do not run it again; ask what to do instead."
+        when (val decision = confirm(actionId, label, reason, context)) {
+            is ApprovalDecision.Approved -> Unit
+            is ApprovalDecision.Denied -> {
+                val msg =
+                    decision.message
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { ": $it" }
+                        .orEmpty()
+                return "The user declined to run this action$msg. Do not run it again; ask what to do instead."
+            }
+            ApprovalDecision.Cancelled -> {
+                return "The user cancelled this action before it ran."
+            }
         }
 
         val outcome = CompletableFuture<String>()
@@ -211,27 +238,18 @@ class RunActionTool(
         actionId: String,
         label: String,
         reason: String?,
-    ): Boolean {
-        var choice = -1
-        ApplicationManager.getApplication().invokeAndWait {
-            choice =
-                Messages.showDialog(
-                    project,
-                    buildString {
-                        append("The AI wants to run an IDE action:\n\n")
-                        append("$label  ($actionId)\n\n")
-                        reason?.let { append("Why: $it\n\n") }
-                        append(
-                            "It runs against the current project and editor, with your permissions. " +
-                                "Use the IDE's Undo if you want to take it back.",
-                        )
-                    },
-                    "Run IDE Action?",
-                    arrayOf("Run", "Don't Run"),
-                    1,
-                    Messages.getWarningIcon(),
-                )
-        }
-        return choice == 0
+        context: ToolExecutionContext,
+    ): ApprovalDecision {
+        val broker = approvalBroker ?: return ApprovalDecision.Denied("No approval broker is available.")
+        val id = context.toolUseId.ifBlank { UUID.randomUUID().toString() }
+        return broker.requestApproval(
+            ApprovalRequest.IdeAction(
+                id = id,
+                conversationId = context.conversationId,
+                actionId = actionId,
+                label = label,
+                reason = reason,
+            ),
+        )
     }
 }

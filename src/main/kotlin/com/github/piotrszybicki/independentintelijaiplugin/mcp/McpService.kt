@@ -1,6 +1,7 @@
 package com.github.piotrszybicki.independentintelijaiplugin.mcp
 
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentTool
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalBroker
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfigurations
 import com.github.piotrszybicki.independentintelijaiplugin.tools.ChatWorkingDirectory
 import com.intellij.openapi.Disposable
@@ -77,7 +78,7 @@ class McpService(
         builtFrom = null
     }
 
-    fun forgetApprovals() = approvals.forget()
+    fun bindApprovalBroker(broker: ApprovalBroker?) = approvals.bindBroker(broker)
 
     @Synchronized
     override fun dispose() = reload()
@@ -115,7 +116,6 @@ class McpService(
                 val tools =
                     client.connect().filter { config.tools == null || it.name in config.tools }.map { descriptor ->
                         McpTool(
-                            project,
                             config,
                             client,
                             descriptor,

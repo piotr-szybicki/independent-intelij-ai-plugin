@@ -1,12 +1,12 @@
 package com.github.piotrszybicki.independentintelijaiplugin.mcp
 
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentTool
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalDecision
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ToolExecutionContext
 import com.google.gson.JsonObject
 import com.intellij.openapi.diagnostic.Logger
-import com.intellij.openapi.project.Project
 
 class McpTool(
-    private val project: Project,
     private val server: McpServerConfig,
     private val client: McpClient,
     private val descriptor: McpToolDescriptor,
@@ -48,9 +48,25 @@ class McpTool(
             if (!has("properties")) add("properties", JsonObject())
         }
 
-    override fun execute(input: JsonObject): String {
-        if (!approvals.confirm(project, name, server, input)) {
-            return "The user declined this MCP tool call. Do not call it again; ask what to do instead."
+    override fun execute(input: JsonObject): String = execute(input, ToolExecutionContext("", "", ""))
+
+    override fun execute(
+        input: JsonObject,
+        context: ToolExecutionContext,
+    ): String {
+        when (val decision = approvals.confirm(name, server, input, context)) {
+            is ApprovalDecision.Approved -> Unit
+            is ApprovalDecision.Denied -> {
+                val reason =
+                    decision.message
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { ": $it" }
+                        .orEmpty()
+                return "The user declined this MCP tool call$reason. Do not call it again; ask what to do instead."
+            }
+            ApprovalDecision.Cancelled -> {
+                return "The user cancelled this MCP tool call before it ran."
+            }
         }
 
         return try {

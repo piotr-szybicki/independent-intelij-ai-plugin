@@ -1,6 +1,11 @@
 package com.github.piotrszybicki.independentintelijaiplugin.tools
 
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentTool
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalBroker
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalDecision
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalRequest
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ShellStreamListener
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ToolExecutionContext
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.intellij.execution.RunContentExecutor
@@ -11,17 +16,16 @@ import com.intellij.execution.process.ProcessListener
 import com.intellij.execution.process.ProcessOutputType
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.util.execution.ParametersListUtil
 import org.jetbrains.plugins.terminal.TerminalProjectOptionsProvider
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 class RunShellCommandTool(
     private val project: Project,
@@ -47,7 +51,11 @@ class RunShellCommandTool(
         val finished: CountDownLatch,
     )
 
-    private val approveAll = AtomicBoolean(false)
+    @Volatile
+    private var approvalBroker: ApprovalBroker? = null
+
+    @Volatile
+    private var streamListener: ShellStreamListener? = null
     private val activeCommands = ConcurrentHashMap<CommandKey, ActiveCommand>()
 
     override val name = "run_shell_command"
@@ -105,11 +113,20 @@ class RunShellCommandTool(
             add("required", JsonArray().apply { add("command") })
         }
 
-    fun forgetApprovals() {
-        approveAll.set(false)
+    fun bindApprovalBroker(broker: ApprovalBroker?) {
+        approvalBroker = broker
     }
 
-    override fun execute(input: JsonObject): String {
+    fun bindStreamListener(listener: ShellStreamListener?) {
+        streamListener = listener
+    }
+
+    override fun execute(input: JsonObject): String = execute(input, ToolExecutionContext("", "", ""))
+
+    override fun execute(
+        input: JsonObject,
+        context: ToolExecutionContext,
+    ): String {
         val command =
             input
                 .get("command")
@@ -145,9 +162,20 @@ class RunShellCommandTool(
             return resultFor(running, completed = false, duplicate = true)
         }
 
-        if (!confirm(command, workDir, timeoutSeconds)) {
-            return "The user declined to run this command. Do not run it again; ask what to do instead."
-        }
+        val declineMessage =
+            when (val decision = confirm(command, workDir, timeoutSeconds, context)) {
+                is ApprovalDecision.Approved -> null
+                is ApprovalDecision.Denied -> {
+                    val reason =
+                        decision.message
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { ": $it" }
+                            .orEmpty()
+                    "The user declined to run this command$reason. Do not run it again; ask what to do instead."
+                }
+                ApprovalDecision.Cancelled -> "The user cancelled this command before it ran."
+            }
+        if (declineMessage != null) return declineMessage
 
         val output =
             try {
@@ -178,13 +206,17 @@ class RunShellCommandTool(
                     event: ProcessEvent,
                     outputType: Key<*>,
                 ) {
-                    if (!ProcessOutputType.isSystem(outputType)) output.append(event.text)
+                    if (!ProcessOutputType.isSystem(outputType)) {
+                        output.append(event.text)
+                        streamListener?.onOutput(context, event.text)
+                    }
                 }
 
                 override fun processTerminated(event: ProcessEvent) {
                     output.close()
                     activeCommands.remove(key, running)
                     finished.countDown()
+                    streamListener?.onFinished(context)
                 }
             },
         )
@@ -205,7 +237,14 @@ class RunShellCommandTool(
             activeCommands.remove(key, running)
             handler.killProcess()
             output.close()
+            streamListener?.onFinished(context)
             return "Error: could not open the command console: ${e.message}\nLog: ${output.path}"
+        }
+
+        streamListener?.onStarted(context, pid) {
+            ApplicationManager.getApplication().executeOnPooledThread {
+                stop(handler, finished)
+            }
         }
 
         val completed =
@@ -238,6 +277,7 @@ class RunShellCommandTool(
         ApplicationManager.getApplication().invokeAndWait {
             RunContentExecutor(project, command.handler)
                 .withTitle(command.consoleTitle)
+                .withActivateToolWindow(false)
                 .withStop(
                     { command.handler.destroyProcess() },
                     { !command.handler.isProcessTerminated && !command.handler.isProcessTerminating },
@@ -289,31 +329,23 @@ class RunShellCommandTool(
         command: String,
         workDir: File,
         timeoutSeconds: Int?,
-    ): Boolean {
-        if (approveAll.get()) return true
-
+        context: ToolExecutionContext,
+    ): ApprovalDecision {
+        val broker = approvalBroker ?: return ApprovalDecision.Denied("No approval broker is available.")
         val waitDescription =
             timeoutSeconds?.let { "Returns after ${it}s if it is still running" }
                 ?: "Waits until the command finishes or you stop it"
-
-        var choice = -1
-        ApplicationManager.getApplication().invokeAndWait {
-            choice =
-                Messages.showDialog(
-                    project,
-                    "The AI wants to run a shell command in its own Run console:\n\n$command\n\n" +
-                        "Directory: ${workDir.path}\n$waitDescription\n\n" +
-                        "It runs with your account's permissions and is not limited to the project. " +
-                        "The console shows its PID and has a Stop button that terminates the process tree.",
-                    "Run Shell Command?",
-                    arrayOf("Run", "Always Run in This Chat", "Don't Run"),
-                    2,
-                    Messages.getWarningIcon(),
-                )
-        }
-
-        if (choice == 1) approveAll.set(true)
-        return choice == 0 || choice == 1
+        val id = context.toolUseId.ifBlank { UUID.randomUUID().toString() }
+        return broker.requestApproval(
+            ApprovalRequest.ShellCommand(
+                id = id,
+                conversationId = context.conversationId,
+                command = command,
+                workingDirectory = workDir.path,
+                shellDialect = shellDialect(project),
+                waitDescription = waitDescription,
+            ),
+        )
     }
 
     private fun consoleTitle(

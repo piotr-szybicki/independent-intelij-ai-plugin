@@ -95,6 +95,11 @@ internal class ChatTranscript(
         )
 
         fun closeApproval(label: String)
+
+        fun attachLiveConsole(
+            pid: Long,
+            onStop: () -> Unit,
+        ): LiveConsoleHandle
     }
 
     override fun addRestoreCheckpoint(onRestore: () -> Unit) {
@@ -173,6 +178,16 @@ internal class ChatTranscript(
         savedAnswer: String? = null,
         onAnswer: ((String) -> Unit)? = null,
     ): QuestionRow = QuestionRow(question, answers, onAnswer, savedAnswer).also { intoAiTurn(it) }
+
+    fun addApproval(
+        request: com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalRequest?,
+        title: String,
+        summaryHtml: String,
+        savedStatus: String? = null,
+        onDecision: (
+            (com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalDecision) -> Unit
+        )? = null,
+    ): ApprovalRow = ApprovalRow(request, title, summaryHtml, onDecision, savedStatus).also { intoAiTurn(it) }
 
     override fun addToolCall(
         requestId: String,
