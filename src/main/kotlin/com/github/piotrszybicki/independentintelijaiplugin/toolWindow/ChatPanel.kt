@@ -8,6 +8,8 @@ import com.github.piotrszybicki.independentintelijaiplugin.agents.AgentSession
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgent
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentUsage
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ChatMessage
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ShellStreamListener
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ToolExecutionContext
 import com.github.piotrszybicki.independentintelijaiplugin.changes.ChangeSessionService
 import com.github.piotrszybicki.independentintelijaiplugin.history.ChatHistoryService
 import com.github.piotrszybicki.independentintelijaiplugin.history.StoredChat
@@ -19,6 +21,8 @@ import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillCatalog
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillDefinition
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillPath
 import com.github.piotrszybicki.independentintelijaiplugin.tools.AskTool
+import com.github.piotrszybicki.independentintelijaiplugin.tools.AttachLibrarySourcesTool
+import com.github.piotrszybicki.independentintelijaiplugin.tools.RunActionTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.RunShellCommandTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.SummarizeTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.ToolCatalog
@@ -41,6 +45,8 @@ internal class ChatPanel(
     private val mcp by lazy { McpService.getInstance(project) }
     private val builtInTools = ToolCatalog.buildAll(project)
     private val shellTool = builtInTools.filterIsInstance<RunShellCommandTool>().firstOrNull()
+    private val runActionTool = builtInTools.filterIsInstance<RunActionTool>().firstOrNull()
+    private val attachLibrarySourcesTool = builtInTools.filterIsInstance<AttachLibrarySourcesTool>().firstOrNull()
     private val summarizeTool = builtInTools.filterIsInstance<SummarizeTool>().firstOrNull()
     private val askTool = builtInTools.filterIsInstance<AskTool>().firstOrNull()
     private val restoreStarted = AtomicBoolean(false)
@@ -119,6 +125,9 @@ internal class ChatPanel(
             resolveTools = { toolResolver.resolveActiveTools(session.conversationTools, session.activeAgent) },
             currentSession = { session },
             providerBar = providerBar,
+            onPendingApprovalsChanged = { count, latestTitle ->
+                ChatWindowService.getInstance(project).approvalIndicator.update(component, count, latestTitle)
+            },
             callbacks =
                 object : TurnCoordinator.Callbacks {
                     override fun onBusyChanged(busy: Boolean) {
@@ -238,6 +247,47 @@ internal class ChatPanel(
         get() = !turnCoordinator.isBusy
 
     init {
+        shellTool?.bindApprovalBroker(turnCoordinator.approvalBroker)
+        shellTool?.bindStreamListener(
+            object : ShellStreamListener {
+                private var activeHandle: LiveConsoleHandle? = null
+
+                override fun onStarted(
+                    context: ToolExecutionContext,
+                    pid: Long,
+                    onStop: () -> Unit,
+                ) {
+                    ApplicationManager.getApplication().invokeLater({
+                        if (session.id == context.conversationId) {
+                            activeHandle = ledger.activeRunningTool?.attachLiveConsole(pid, onStop)
+                        }
+                    }, project.disposed)
+                }
+
+                override fun onOutput(
+                    context: ToolExecutionContext,
+                    text: String,
+                ) {
+                    ApplicationManager.getApplication().invokeLater({
+                        if (session.id == context.conversationId) {
+                            activeHandle?.appendOutput(text)
+                        }
+                    }, project.disposed)
+                }
+
+                override fun onFinished(context: ToolExecutionContext) {
+                    ApplicationManager.getApplication().invokeLater({
+                        if (session.id == context.conversationId) {
+                            activeHandle?.finish()
+                            activeHandle = null
+                        }
+                    }, project.disposed)
+                }
+            },
+        )
+        runActionTool?.bindApprovalBroker(turnCoordinator.approvalBroker)
+        attachLibrarySourcesTool?.bindApprovalBroker(turnCoordinator.approvalBroker)
+        mcp.bindApprovalBroker(turnCoordinator.approvalBroker)
         changeSession.addListener(changeSessionListener)
         providerBar.seedFromDefault()
         syncSessionChrome()
@@ -313,8 +363,6 @@ internal class ChatPanel(
         providerSelection: Pair<String?, String?>? = null,
     ) {
         turnCoordinator.resetTransientState(cancelActive = true)
-        shellTool?.forgetApprovals()
-        mcp.forgetApprovals()
         session =
             ConversationSession.fresh(
                 defaultTools = toolsOverride ?: toolResolver.defaultConversationTools(),
@@ -335,8 +383,6 @@ internal class ChatPanel(
 
     private fun applyStoredChat(chat: StoredChat) {
         turnCoordinator.resetTransientState(cancelActive = true)
-        shellTool?.forgetApprovals()
-        mcp.forgetApprovals()
         session =
             ConversationSession.fromStored(
                 chat = chat,

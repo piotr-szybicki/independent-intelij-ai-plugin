@@ -5,6 +5,7 @@ import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
@@ -51,6 +52,14 @@ internal class ToolRow(
             isOpaque = false
             isVisible = false
         }
+
+    private val liveConsoleContainer =
+        JPanel(BorderLayout()).apply {
+            isOpaque = false
+            isVisible = false
+        }
+
+    private var liveConsole: LiveConsolePanel? = null
 
     private var approveButton: CardButton? = null
 
@@ -102,9 +111,16 @@ internal class ToolRow(
                 add(copyButton, BorderLayout.EAST)
             }
 
+        val southStack =
+            JPanel(VerticalLayout(JBUI.scale(4), VerticalLayout.FILL)).apply {
+                isOpaque = false
+                add(liveConsoleContainer)
+                add(approvals)
+            }
+
         card.add(header, BorderLayout.NORTH)
         card.add(detailPane, BorderLayout.CENTER)
-        card.add(approvals, BorderLayout.SOUTH)
+        card.add(southStack, BorderLayout.SOUTH)
         add(card, BorderLayout.CENTER)
 
         val mouseListener =
@@ -129,7 +145,14 @@ internal class ToolRow(
         component: JComponent,
         listener: MouseAdapter,
     ) {
-        if (component === detailPane || component === copyButton || component === approvals) return
+        if (
+            component === detailPane ||
+            component === copyButton ||
+            component === approvals ||
+            component === liveConsoleContainer
+        ) {
+            return
+        }
         component.addMouseListener(listener)
         component.components.filterIsInstance<JComponent>().forEach { installRecursively(it, listener) }
     }
@@ -140,6 +163,7 @@ internal class ToolRow(
     ) {
         this.details = details
         detailsLoaded = false
+        liveConsole?.finish()
         if (expanded) loadDetails()
         setStatus(status)
         revalidate()
@@ -182,6 +206,22 @@ internal class ToolRow(
 
     override fun closeApproval(label: String) {
         approveButton?.settle(label)
+    }
+
+    override fun attachLiveConsole(
+        pid: Long,
+        onStop: () -> Unit,
+    ): LiveConsoleHandle {
+        val existing = liveConsole
+        if (existing != null) return existing
+        val panel = LiveConsolePanel(pid, onStop)
+        liveConsole = panel
+        liveConsoleContainer.removeAll()
+        liveConsoleContainer.add(panel, BorderLayout.CENTER)
+        liveConsoleContainer.isVisible = true
+        revalidate()
+        repaint()
+        return panel
     }
 
     private fun setStatus(status: ChatTranscript.ToolStatus) {

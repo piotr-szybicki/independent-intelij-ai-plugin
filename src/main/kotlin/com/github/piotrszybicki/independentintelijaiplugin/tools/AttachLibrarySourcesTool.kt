@@ -1,6 +1,10 @@
 package com.github.piotrszybicki.independentintelijaiplugin.tools
 
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentTool
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalBroker
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalDecision
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalRequest
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ToolExecutionContext
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.intellij.openapi.application.ApplicationManager
@@ -9,8 +13,8 @@ import com.intellij.openapi.extensions.ExtensionPointName
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.LibraryOrderEntry
 import com.intellij.openapi.roots.ProjectFileIndex
-import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.ActionCallback
+import java.util.UUID
 
 class AttachLibrarySourcesTool(
     private val project: Project,
@@ -21,6 +25,13 @@ class AttachLibrarySourcesTool(
 
         private const val DEFAULT_TIMEOUT_SECONDS = 180
         private const val MAX_TIMEOUT_SECONDS = 600
+    }
+
+    @Volatile
+    private var approvalBroker: ApprovalBroker? = null
+
+    fun bindApprovalBroker(broker: ApprovalBroker?) {
+        approvalBroker = broker
     }
 
     override val interruptible = false
@@ -81,7 +92,12 @@ class AttachLibrarySourcesTool(
             add("required", JsonArray().apply { add("class_name") })
         }
 
-    override fun execute(input: JsonObject): String {
+    override fun execute(input: JsonObject): String = execute(input, ToolExecutionContext("", "", ""))
+
+    override fun execute(
+        input: JsonObject,
+        context: ToolExecutionContext,
+    ): String {
         val className =
             input
                 .get("class_name")
@@ -179,9 +195,20 @@ class AttachLibrarySourcesTool(
                         "\n\nCall again with 'action' set to one of these."
             }
 
-        if (!confirm(chosen.label, library, timeoutSeconds)) {
-            return "The user declined to download sources for $library. Carry on with the " +
-                "decompiled version, which is usually enough to read an API."
+        when (val decision = confirm(chosen.label, library, timeoutSeconds, context)) {
+            is ApprovalDecision.Approved -> Unit
+            is ApprovalDecision.Denied -> {
+                val reason =
+                    decision.message
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { ": $it" }
+                        .orEmpty()
+                return "The user declined to download sources for $library$reason. Carry on with the " +
+                    "decompiled version, which is usually enough to read an API."
+            }
+            ApprovalDecision.Cancelled -> {
+                return "The user cancelled downloading sources for $library."
+            }
         }
 
         return perform(chosen, entries, library, timeoutSeconds, candidate.qualifiedName)
@@ -269,24 +296,19 @@ class AttachLibrarySourcesTool(
         actionLabel: String,
         library: String,
         timeoutSeconds: Int,
-    ): Boolean {
-        var choice = -1
-        ApplicationManager.getApplication().invokeAndWait {
-            choice =
-                Messages.showDialog(
-                    project,
-                    "The AI wants to download and attach the sources for:\n\n$library\n\n" +
-                        "Action: $actionLabel\nWaits up to ${timeoutSeconds}s\n\n" +
-                        "This downloads over the network and changes your project's library " +
-                        "configuration. It is only needed so the AI can read comments and Javadoc that " +
-                        "decompiled bytecode does not carry.",
-                    "Download Library Sources?",
-                    arrayOf("Download", "Don't Download"),
-                    1,
-                    Messages.getQuestionIcon(),
-                )
-        }
-        return choice == 0
+        context: ToolExecutionContext,
+    ): ApprovalDecision {
+        val broker = approvalBroker ?: return ApprovalDecision.Denied("No approval broker is available.")
+        val id = context.toolUseId.ifBlank { UUID.randomUUID().toString() }
+        return broker.requestApproval(
+            ApprovalRequest.LibrarySources(
+                id = id,
+                conversationId = context.conversationId,
+                library = library,
+                actionLabel = actionLabel,
+                timeoutSeconds = timeoutSeconds,
+            ),
+        )
     }
 
     private fun call(

@@ -14,6 +14,7 @@ internal class ChatWindowService(
     private val project: Project,
 ) {
     private var activePanel: ChatPanel? = null
+    internal val approvalIndicator = PendingApprovalIndicator(project)
 
     var isProjectOpened: Boolean = false
         private set

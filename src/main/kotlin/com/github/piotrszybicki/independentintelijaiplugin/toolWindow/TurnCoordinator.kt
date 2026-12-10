@@ -4,6 +4,9 @@ import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodin
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentEndpoint
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentTool
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentUsage
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalBroker
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalDecision
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalRequest
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ChatMessage
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.HistoryCompaction
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ReasoningOptions
@@ -15,7 +18,9 @@ import com.google.gson.JsonObject
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
+import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -28,6 +33,7 @@ internal class TurnCoordinator(
     private val resolveTools: () -> List<AICodingAgentTool>,
     private val currentSession: () -> ConversationSession,
     private val providerBar: ProviderBar,
+    private val onPendingApprovalsChanged: (Int, String?) -> Unit,
     private val callbacks: Callbacks,
 ) {
     interface Callbacks {
@@ -42,6 +48,11 @@ internal class TurnCoordinator(
 
         fun saveCurrentChat(active: Boolean = true)
     }
+
+    private class PendingApproval(
+        val future: CompletableFuture<ApprovalDecision>,
+        @Volatile var handle: TranscriptInteractiveCards.ApprovalHandle? = null,
+    )
 
     private class ActiveTurn(
         val session: ConversationSession,
@@ -58,6 +69,7 @@ internal class TurnCoordinator(
 
         var questionFuture: CompletableFuture<String?>? = null
         var questionHandle: TranscriptInteractiveCards.QuestionHandle? = null
+        val pendingApprovals = ConcurrentHashMap<String, PendingApproval>()
 
         fun cancelQuestion() {
             val pending = questionFuture
@@ -68,10 +80,60 @@ internal class TurnCoordinator(
                 handle?.cancel()
             }
         }
+
+        fun cancelApprovals() {
+            val entries = pendingApprovals.values.toList()
+            pendingApprovals.clear()
+            entries.forEach { pending ->
+                pending.future.complete(ApprovalDecision.Cancelled)
+                pending.handle?.settle("Cancelled")
+            }
+        }
     }
 
     private val log = Logger.getInstance(TurnCoordinator::class.java)
     private var activeTurn: ActiveTurn? = null
+
+    val approvalBroker: ApprovalBroker =
+        ChatApprovalBroker(
+            project = project,
+            ledger = ledger,
+            approvalState = { currentSession().approvalState },
+            isCurrentChat = { chatId -> currentSession().id == chatId },
+            registerPending = { chatId, approvalId, future ->
+                val running = activeTurn
+                if (running == null || running.cancelled.get() || running.chatId != chatId) {
+                    false
+                } else {
+                    running.pendingApprovals[approvalId] = PendingApproval(future)
+                    true
+                }
+            },
+            attachHandle = { chatId, approvalId, handle ->
+                val running = activeTurn
+                val pending =
+                    running
+                        ?.takeIf { it.chatId == chatId && !it.cancelled.get() }
+                        ?.pendingApprovals
+                        ?.get(approvalId)
+                if (pending == null) {
+                    false
+                } else {
+                    pending.handle = handle
+                    true
+                }
+            },
+            unregisterPending = { chatId, approvalId ->
+                val running = activeTurn?.takeIf { it.chatId == chatId }
+                running?.pendingApprovals?.remove(approvalId)
+                onPendingApprovalsChanged(running?.pendingApprovals?.size ?: 0, null)
+            },
+            onApprovalSettled = { callbacks.saveCurrentChat(active = true) },
+            onApprovalRequested = { request ->
+                val count = activeTurn?.pendingApprovals?.size ?: 0
+                onPendingApprovalsChanged(count, request.title)
+            },
+        )
 
     private val withheldOutputs =
         WithheldOutputController(
@@ -166,6 +228,8 @@ internal class TurnCoordinator(
 
         running.releasedBusy = true
         running.cancelQuestion()
+        running.cancelApprovals()
+        onPendingApprovalsChanged(0, null)
         running.future?.cancel(true)
         if (isStillCurrentChat(running)) {
             ledger.recordEvent(TranscriptTurnSink.Event.Error("Stopped. The reply is incomplete."))
@@ -186,9 +250,11 @@ internal class TurnCoordinator(
                 running.cancelled.set(true)
                 running.releasedBusy = true
                 running.cancelQuestion()
+                running.cancelApprovals()
                 running.future?.cancel(true)
             }
         }
+        onPendingApprovalsChanged(0, null)
         withheldOutputs.clear()
         ledger.recordEvent(TranscriptTurnSink.Event.LiveCost(null))
     }
@@ -384,22 +450,56 @@ internal class TurnCoordinator(
                 limit: Int,
                 suggested: Int,
             ): Int? {
-                var next: Int? = null
-                ApplicationManager.getApplication().invokeAndWait {
-                    if (isStillCurrentChat(running)) {
-                        next = askToContinue(running.session, limit, suggested)
+                if (running.cancelled.get()) return null
+                val decision =
+                    approvalBroker.requestApproval(
+                        ApprovalRequest.MaxTokensLimit(
+                            id = UUID.randomUUID().toString(),
+                            conversationId = running.chatId,
+                            currentLimit = limit,
+                            suggestedLimit = suggested,
+                        ),
+                    )
+                val next =
+                    when (decision) {
+                        is ApprovalDecision.Approved ->
+                            decision.customValue ?: if (suggested > limit) suggested else limit
+                        is ApprovalDecision.Denied,
+                        ApprovalDecision.Cancelled,
+                        -> null
                     }
+                onEdtIfCurrent(running) {
+                    if (next != null) running.session.raisedMaxTokens = next
+                    val message =
+                        when {
+                            next == null -> "Response hit the max_tokens limit and is incomplete."
+                            next != limit -> "Response hit the $limit-token limit — continuing at $next."
+                            else -> "Response hit the max_tokens limit — continuing."
+                        }
+                    ledger.recordEvent(TranscriptTurnSink.Event.Error(message))
                 }
                 return next
             }
 
             override fun onMaxIterations(used: Int): Boolean {
                 if (running.cancelled.get()) return false
-                var extend = false
-                ApplicationManager.getApplication().invokeAndWait {
-                    if (isStillCurrentChat(running)) {
-                        extend = askToExtendIterations(used)
-                    }
+                val decision =
+                    approvalBroker.requestApproval(
+                        ApprovalRequest.ToolCallLimit(
+                            id = UUID.randomUUID().toString(),
+                            conversationId = running.chatId,
+                            usedRounds = used,
+                        ),
+                    )
+                val extend = decision is ApprovalDecision.Approved
+                onEdtIfCurrent(running) {
+                    val message =
+                        if (extend) {
+                            "Tool-call limit reached — continuing."
+                        } else {
+                            "Stopped after $used rounds of tool calls. The reply is incomplete."
+                        }
+                    ledger.recordEvent(TranscriptTurnSink.Event.Error(message))
                 }
                 return extend
             }
@@ -424,39 +524,5 @@ internal class TurnCoordinator(
         ApplicationManager.getApplication().invokeLater({
             if (isStillCurrentChat(running)) block()
         }, project.disposed)
-    }
-
-    private fun askToContinue(
-        session: ConversationSession,
-        limit: Int,
-        suggested: Int,
-    ): Int? {
-        val next =
-            if (suggested > limit) {
-                ChatDialogs.confirmContinue(project, limit, suggested)
-            } else {
-                ChatDialogs.askForMaxTokens(project, limit)
-            }
-        if (next != null) session.raisedMaxTokens = next
-        val message =
-            when {
-                next == null -> "Response hit the max_tokens limit and is incomplete."
-                next != limit -> "Response hit the $limit-token limit — continuing at $next."
-                else -> "Response hit the max_tokens limit — continuing."
-            }
-        ledger.recordEvent(TranscriptTurnSink.Event.Error(message))
-        return next
-    }
-
-    private fun askToExtendIterations(used: Int): Boolean {
-        val extend = ToolCallLimitDialog.confirmExtendIterations(project, used)
-        val message =
-            if (extend) {
-                "Tool-call limit reached — continuing."
-            } else {
-                "Stopped after $used rounds of tool calls. The reply is incomplete."
-            }
-        ledger.recordEvent(TranscriptTurnSink.Event.Error(message))
-        return extend
     }
 }

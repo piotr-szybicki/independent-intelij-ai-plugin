@@ -23,6 +23,7 @@ data class StoredRow(
         const val ERROR = "error"
         const val HANDOFF = "handoff"
         const val QUESTION = "question"
+        const val APPROVAL = "approval"
         const val THINKING = "thinking"
         const val COST = "cost"
         const val FAILED = "failed"

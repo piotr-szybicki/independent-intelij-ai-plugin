@@ -2,6 +2,8 @@ package com.github.piotrszybicki.independentintelijaiplugin.toolWindow
 
 import com.github.piotrszybicki.independentintelijaiplugin.agents.AgentHandoff
 import com.github.piotrszybicki.independentintelijaiplugin.agents.AgentPath
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalDecision
+import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalRequest
 import com.github.piotrszybicki.independentintelijaiplugin.history.StoredRow
 import com.google.gson.JsonArray
 import com.google.gson.JsonParser
@@ -167,6 +169,9 @@ internal class TranscriptLedger(
         runningTool = transcript.startToolCall(requestId, name, summary, details)
     }
 
+    val activeRunningTool: ChatTranscript.RunningTool?
+        get() = runningTool
+
     override fun completeToolCall(
         requestId: String,
         name: String,
@@ -239,6 +244,53 @@ internal class TranscriptLedger(
         }
     }
 
+    override fun presentApproval(
+        request: ApprovalRequest,
+        onDecision: (ApprovalDecision) -> Unit,
+    ): TranscriptInteractiveCards.ApprovalHandle {
+        val summaryHtml = ApprovalRow.formatSummaryHtml(request)
+        val entry =
+            Entry(
+                StoredRow(
+                    StoredRow.APPROVAL,
+                    name = request.title,
+                    text = request.toolName,
+                    details = summaryHtml,
+                ),
+            )
+        entries += entry
+        val approvalRow =
+            transcript.addApproval(
+                request = request,
+                title = request.title,
+                summaryHtml = summaryHtml,
+                onDecision = { decision ->
+                    if (entry in entries) {
+                        val statusTag =
+                            when (decision) {
+                                is ApprovalDecision.Approved -> "approved"
+                                is ApprovalDecision.Denied -> "denied"
+                                ApprovalDecision.Cancelled -> StoredRow.CANCELLED
+                            }
+                        entry.row =
+                            entry.row.copy(
+                                summary = ApprovalRow.formatDecision(decision),
+                                status = statusTag,
+                            )
+                    }
+                    onDecision(decision)
+                },
+            )
+        return object : TranscriptInteractiveCards.ApprovalHandle {
+            override fun settle(statusText: String) {
+                approvalRow.settle(statusText)
+                if (entry in entries) {
+                    entry.row = entry.row.copy(summary = statusText, status = StoredRow.CANCELLED)
+                }
+            }
+        }
+    }
+
     override fun addHandoff(
         agentName: String,
         description: String,
@@ -291,6 +343,20 @@ internal class TranscriptLedger(
                     runCatching { JsonParser.parseString(row.details).asJsonArray.map { it.asString } }
                         .getOrDefault(emptyList())
                 transcript.addQuestion(row.text, choices, row.summary.takeIf { it.isNotEmpty() })
+            }
+            StoredRow.APPROVAL -> {
+                val settled =
+                    if (row.status == null || row.summary.isBlank()) {
+                        "Expired (not run)"
+                    } else {
+                        row.summary
+                    }
+                transcript.addApproval(
+                    request = null,
+                    title = row.name.ifBlank { "Approval" },
+                    summaryHtml = row.details,
+                    savedStatus = settled,
+                )
             }
             StoredRow.TOOL ->
                 transcript.addToolCall(

@@ -4,7 +4,6 @@ import com.github.piotrszybicki.independentintelijaiplugin.settings.AICodingAgen
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfiguration
 import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.InputValidator
 import com.intellij.openapi.ui.Messages
 
 internal object ChatDialogs {
@@ -45,48 +44,5 @@ internal object ChatDialogs {
         if (openSettings == Messages.YES) {
             ShowSettingsUtil.getInstance().showSettingsDialog(project, AICodingAgentSettingsConfigurable::class.java)
         }
-    }
-
-    fun confirmContinue(
-        project: Project,
-        limit: Int,
-        suggested: Int,
-    ): Int? {
-        val answer =
-            Messages.showYesNoDialog(
-                project,
-                "The reply was cut off at the $limit-token output limit.\n\nContinue the reply where " +
-                    "it stopped? The rest of this chat gets $suggested tokens a reply, so it is less " +
-                    "likely to happen again. This sends another request, so it costs an extra turn.",
-                "Response Cut Off",
-                "Continue",
-                "Stop Here",
-                Messages.getQuestionIcon(),
-            )
-        return if (answer == Messages.YES) suggested else null
-    }
-
-    fun askForMaxTokens(
-        project: Project,
-        limit: Int,
-    ): Int? {
-        val typed =
-            Messages.showInputDialog(
-                project,
-                "The reply was cut off at the $limit-token output limit, which is as far as this chat " +
-                    "raises it on its own.\n\nSet the limit for the rest of this chat and continue, or " +
-                    "cancel to keep the answer as it is. Replies much past this size risk timing out " +
-                    "before they arrive.",
-                "Response Cut Off",
-                Messages.getQuestionIcon(),
-                limit.toString(),
-                object : InputValidator {
-                    override fun checkInput(inputString: String): Boolean =
-                        inputString.trim().toIntOrNull()?.let { it > 0 } == true
-
-                    override fun canClose(inputString: String): Boolean = checkInput(inputString)
-                },
-            )
-        return typed?.trim()?.toIntOrNull()?.takeIf { it > 0 }
     }
 }
