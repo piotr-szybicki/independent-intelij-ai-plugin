@@ -71,7 +71,6 @@ data class AgentRosterConfig(
                         null
                     },
                 skills = entry.names(name, AgentRosterEntry.SKILLS),
-                specTemplate = entry.string(AgentRosterEntry.SPEC_TEMPLATE).orEmpty().trim(),
                 configurationName = entry.string(AgentRosterEntry.CONFIGURATION).orEmpty().trim(),
                 model = entry.string(AgentRosterEntry.MODEL).orEmpty().trim(),
             )

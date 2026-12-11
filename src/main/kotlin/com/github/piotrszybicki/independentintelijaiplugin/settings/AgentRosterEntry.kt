@@ -16,8 +16,6 @@ data class AgentRosterEntry(
      * user typing /name first.
      */
     val skills: List<String> = emptyList(),
-    // What a spec file for this agent starts from when there is no reply to draft one out of.
-    val specTemplate: String = "",
     val mcpTools: List<String>? = null,
 ) {
     fun toJson(): JsonObject =
@@ -28,7 +26,6 @@ data class AgentRosterEntry(
             add(TOOLS, JsonArray().apply { tools.forEach { add(it) } })
             mcpTools?.let { names -> add(MCP_TOOLS, JsonArray().apply { names.forEach { add(it) } }) }
             add(SKILLS, JsonArray().apply { skills.forEach { add(it) } })
-            addProperty(SPEC_TEMPLATE, specTemplate)
             addProperty(CONFIGURATION, configurationName)
             addProperty(MODEL, model)
         }
@@ -40,7 +37,6 @@ data class AgentRosterEntry(
         const val TOOLS = "tools"
         const val MCP_TOOLS = "mcp-tools"
         const val SKILLS = "skills"
-        const val SPEC_TEMPLATE = "spec-template"
         const val CONFIGURATION = "configuration"
         const val MODEL = "model"
     }

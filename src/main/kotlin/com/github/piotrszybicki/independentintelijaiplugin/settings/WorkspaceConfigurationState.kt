@@ -35,7 +35,6 @@ class WorkspaceConfigurationState : PersistentStateComponent<WorkspaceConfigurat
         var overrideMcpTools: Boolean = false,
         var mcpTools: MutableList<String> = mutableListOf(),
         var skills: MutableList<String> = mutableListOf(),
-        var specTemplate: String = "",
         var configurationName: String = "",
         var model: String = "",
     )

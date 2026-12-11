@@ -59,7 +59,6 @@ object WorkspaceConfigurationMerger {
                                 configurationName = entry.configurationName.trim(),
                                 model = entry.model.trim(),
                                 skills = cleanList(entry.skills),
-                                specTemplate = entry.specTemplate.trim(),
                                 mcpTools = if (entry.overrideMcpTools) cleanList(entry.mcpTools) else null,
                             )
                         },
@@ -155,7 +154,6 @@ object WorkspaceConfigurationMerger {
                                 overrideMcpTools = entry.mcpTools != null,
                                 mcpTools = entry.mcpTools.orEmpty().toMutableList(),
                                 skills = entry.skills.toMutableList(),
-                                specTemplate = entry.specTemplate,
                                 configurationName = entry.configurationName,
                                 model = entry.model,
                             )

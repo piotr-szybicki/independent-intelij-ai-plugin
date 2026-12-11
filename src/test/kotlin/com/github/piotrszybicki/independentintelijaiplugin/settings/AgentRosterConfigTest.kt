@@ -144,27 +144,4 @@ class AgentRosterConfigTest {
         assertTrue(rendered.contains("\"skills\""))
         assertEquals(roster, AgentRosterConfig.parse(rendered))
     }
-
-    @Test
-    fun `an agent's spec template survives the file too`() {
-        val roster =
-            AgentRosterConfig.parse(
-                """
-                {
-                  "agents": [
-                    {
-                      "name": "review-agent",
-                      "prompt": "You are a review agent.",
-                      "spec-template": "# What to review\n\n# What it has to satisfy"
-                    }
-                  ]
-                }
-                """.trimIndent(),
-            )
-
-        val review = roster.forAgent("review-agent")!!
-        assertEquals("# What to review\n\n# What it has to satisfy", review.specTemplate)
-        assertEquals("You are a review agent.", review.prompt)
-        assertEquals("", roster.forAgent("review-agent")!!.description)
-    }
 }

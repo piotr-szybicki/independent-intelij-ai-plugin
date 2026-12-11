@@ -52,7 +52,6 @@ class WorkspaceConfigurationTest {
                             overrideMcpTools = true,
                             mcpTools = mutableListOf("github/*"),
                             skills = mutableListOf("ci-checks"),
-                            specTemplate = "spec.md",
                             configurationName = "Anthropic Claude",
                             model = "claude-sonnet-5",
                         ),

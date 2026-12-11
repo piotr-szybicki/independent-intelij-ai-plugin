@@ -26,7 +26,6 @@ object AgentCatalog {
             tools = AgentToolPolicy.of(entry.tools),
             mcpTools = entry.mcpTools,
             skills = entry.skills,
-            specTemplate = entry.specTemplate,
             configurationName = entry.configurationName.ifBlank { null },
             model = entry.model.ifBlank { null },
             origin = AgentDefinition.CONFIGURATION,

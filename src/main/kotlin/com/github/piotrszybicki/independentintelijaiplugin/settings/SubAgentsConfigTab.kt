@@ -49,7 +49,6 @@ internal class SubAgentsConfigTab(
         var overrideMcpTools: Boolean = false,
         var mcpTools: MutableList<String> = mutableListOf(),
         var skills: String = "",
-        var specTemplate: String = "",
         var configurationName: String = "",
         var model: String = "",
     )
@@ -94,7 +93,6 @@ internal class SubAgentsConfigTab(
     private val chooseMcpToolsButton = JButton("Choose MCP Tools…")
     private val clearMcpToolsButton = JButton("None")
     private val skillsField = JBTextField(32)
-    private val specTemplateField = JBTextField(32)
     private val promptArea = JBTextArea(8, 36).apply { lineWrap = true }
 
     override val component: JComponent = buildUi()
@@ -111,7 +109,6 @@ internal class SubAgentsConfigTab(
                     overrideMcpTools = entry.overrideMcpTools,
                     mcpTools = entry.mcpTools.toMutableList(),
                     skills = entry.skills.joinToString(", "),
-                    specTemplate = entry.specTemplate,
                     configurationName = entry.configurationName,
                     model = entry.model,
                 ),
@@ -157,7 +154,6 @@ internal class SubAgentsConfigTab(
                     overrideMcpTools = draft.overrideMcpTools,
                     mcpTools = cleanList(draft.mcpTools),
                     skills = splitCsv(draft.skills),
-                    specTemplate = draft.specTemplate.trim(),
                     configurationName = draft.configurationName.trim(),
                     model = draft.model.trim(),
                 ),
@@ -206,7 +202,6 @@ internal class SubAgentsConfigTab(
                     }
                 }
                 row("Skills (CSV):") { cell(skillsField).align(AlignX.FILL) }
-                row("Spec template:") { cell(specTemplateField).align(AlignX.FILL) }
                 row("System prompt:") { scrollCell(promptArea).align(AlignX.FILL) }
             }.apply { border = JBUI.Borders.empty(4, 12) }
 
@@ -340,7 +335,6 @@ internal class SubAgentsConfigTab(
                 overrideMcpTools = selected.overrideMcpTools,
                 mcpTools = selected.mcpTools.toMutableList(),
                 skills = selected.skills,
-                specTemplate = selected.specTemplate,
                 configurationName = selected.configurationName,
                 model = selected.model,
             )
@@ -370,7 +364,6 @@ internal class SubAgentsConfigTab(
         draft.model = modelField.text
         draft.overrideMcpTools = overrideMcpBox.isSelected
         draft.skills = skillsField.text
-        draft.specTemplate = specTemplateField.text
         draft.prompt = promptArea.text
         agentList.repaint()
     }
@@ -388,7 +381,6 @@ internal class SubAgentsConfigTab(
             inheritToolsButton.isEnabled = enabled
             overrideMcpBox.isEnabled = enabled
             skillsField.isEnabled = enabled
-            specTemplateField.isEnabled = enabled
             promptArea.isEnabled = enabled
             if (draft == null) {
                 nameField.text = ""
@@ -401,7 +393,6 @@ internal class SubAgentsConfigTab(
                 chooseMcpToolsButton.isEnabled = false
                 clearMcpToolsButton.isEnabled = false
                 skillsField.text = ""
-                specTemplateField.text = ""
                 promptArea.text = ""
                 return
             }
@@ -414,7 +405,6 @@ internal class SubAgentsConfigTab(
             overrideMcpBox.isSelected = draft.overrideMcpTools
             refreshToolSummaries(draft)
             skillsField.text = draft.skills
-            specTemplateField.text = draft.specTemplate
             promptArea.text = draft.prompt
         } finally {
             updating = false
