@@ -23,7 +23,11 @@ class RepairToolSelectionTest {
         assertEquals(setOf("get_file_problems"), ConversationTools(tools = listOf("get_file_problems")).toolNames)
         assertEquals(
             listOf("get_file_problems"),
-            ConversationDefaultsConfig(tools = listOf("get_file_problems"), mcpTools = null, skills = emptyList()).tools,
+            ConversationDefaultsConfig(
+                tools = listOf("get_file_problems"),
+                mcpTools = null,
+                skills = emptyList(),
+            ).tools,
         )
         assertFalse(AgentToolPolicy.parse("get_file_problems").keeps("analyse_and_fix"))
         assertTrue("get_file_problems" in AgentToolPolicy.parse("+get_file_problems").additions)
