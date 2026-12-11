@@ -20,7 +20,9 @@ import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
+import java.awt.FlowLayout
 import javax.swing.DefaultListModel
+import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JList
 import javax.swing.JPanel
@@ -30,6 +32,7 @@ internal class McpConfigTab(
     private val project: Project,
     initialJsonText: String,
     initialState: WorkspaceConfigurationState.State,
+    private val onReloadJson: () -> Unit,
 ) : WorkspaceConfigTab {
     override val title: String = "MCP Servers"
 
@@ -131,9 +134,15 @@ internal class McpConfigTab(
                 row { cell(confirmBox) }
             }.apply { border = JBUI.Borders.empty(4, 8, 8, 8) }
 
+        val toolbar =
+            JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
+                add(JButton("Add MCP Server…").apply { addActionListener { addMcpServer() } })
+            }
+
         val left =
-            JPanel(BorderLayout()).apply {
+            JPanel(BorderLayout(0, JBUI.scale(4))).apply {
                 border = JBUI.Borders.empty(4)
+                add(toolbar, BorderLayout.NORTH)
                 add(JBScrollPane(serverList), BorderLayout.CENTER)
             }
 
@@ -245,6 +254,24 @@ internal class McpConfigTab(
             toolsArea.isEnabled = draft.restrictTools
         } finally {
             updating = false
+        }
+    }
+
+    private fun addMcpServer() {
+        val dialog = AddMcpServerDialog()
+        if (!dialog.showAndGet()) return
+        val server = dialog.configuration()
+        try {
+            McpAuthJsonWriter.addServer(project, server)
+        } catch (e: Exception) {
+            Messages.showErrorDialog(project, e.message ?: e.toString(), "Add MCP Server")
+            return
+        }
+        onReloadJson()
+        val index = servers.indexOfFirst { it.name == server.name }
+        if (index >= 0) {
+            serverList.selectedIndex = index
+            discoverSelectedTools()
         }
     }
 

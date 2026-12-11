@@ -25,7 +25,7 @@ class WorkspaceConfigurationDialog(
         tabs =
             listOf(
                 ProvidersConfigTab(jsonText, workspaceState, ::reloadAllFromJson),
-                McpConfigTab(project, jsonText, workspaceState),
+                McpConfigTab(project, jsonText, workspaceState, ::reloadAllFromJson),
                 SubAgentsConfigTab(project, jsonText, workspaceState),
                 DefaultsConfigTab(project, workspaceState),
                 SummarizerConfigTab(jsonText, workspaceState),
