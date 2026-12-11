@@ -6,4 +6,5 @@ data class ChatSummary(
     val updatedAt: Long,
     val agentName: String? = null,
     val parentChatId: String? = null,
+    val titleSummarized: Boolean = false,
 )

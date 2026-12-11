@@ -23,6 +23,7 @@ data class StoredChat(
     val conversationTools: ConversationTools? = null,
     val promptHistory: List<String>? = null,
     val parentChatId: String? = null,
+    val titleSummarized: Boolean = false,
 ) {
     val historyParentId: String?
         get() = parentChatId ?: agent?.parentChatId
@@ -35,4 +36,5 @@ internal fun StoredChat.toSummary() =
         updatedAt = updatedAt,
         agentName = agent?.agentName,
         parentChatId = historyParentId,
+        titleSummarized = titleSummarized,
     )

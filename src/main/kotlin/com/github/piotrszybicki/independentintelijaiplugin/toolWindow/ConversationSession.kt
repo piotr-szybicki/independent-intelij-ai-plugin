@@ -21,6 +21,7 @@ internal class ConversationSession private constructor(
     var activeAgent: AgentDefinition?,
     var conversationTools: ConversationTools,
     var usage: SessionUsage,
+    var summarizedTitle: String? = null,
 ) {
     val contextMeter = ContextMeter()
     val promptHistory = PromptHistory()
@@ -33,6 +34,9 @@ internal class ConversationSession private constructor(
 
     val effectiveParentChatId: String?
         get() = parentChatId ?: agentSession?.parentChatId
+
+    val hasSummarizedTitle: Boolean
+        get() = !summarizedTitle.isNullOrBlank()
 
     fun rollbackMessagesTo(size: Int): List<ChatMessage> {
         if (messages.size <= size) return emptyList()
@@ -65,9 +69,10 @@ internal class ConversationSession private constructor(
         returns: List<AgentReturn>,
     ): StoredChat? {
         if (rows.isEmpty()) return null
+        val title = summarizedTitle?.takeIf { it.isNotBlank() } ?: ChatHistoryService.titleFor(rows)
         return StoredChat(
             id = id,
-            title = ChatHistoryService.titleFor(rows),
+            title = title,
             createdAt = createdAt,
             updatedAt = System.currentTimeMillis(),
             messages = messages.toList(),
@@ -81,6 +86,7 @@ internal class ConversationSession private constructor(
             conversationTools = conversationTools.takeIf { it.isCustom },
             promptHistory = promptHistory.snapshot,
             parentChatId = parentChatId,
+            titleSummarized = hasSummarizedTitle,
         )
     }
 
@@ -116,6 +122,7 @@ internal class ConversationSession private constructor(
                 activeAgent = chat.agent?.let(resolveAgent),
                 conversationTools = chat.conversationTools ?: defaultTools,
                 usage = chat.usage ?: SessionUsage(),
+                summarizedTitle = chat.title.takeIf { chat.titleSummarized && it.isNotBlank() },
             ).apply {
                 contextMeter.restore(chat.context)
                 promptHistory.restore(chat.promptHistory)

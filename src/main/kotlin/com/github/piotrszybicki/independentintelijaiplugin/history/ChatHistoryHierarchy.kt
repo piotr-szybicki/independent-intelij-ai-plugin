@@ -48,24 +48,48 @@ internal object ChatHistoryHierarchy {
         fun append(
             chat: ChatSummary,
             depth: Int,
+            isLastChild: Boolean,
+            ancestorContinues: List<Boolean>,
         ) {
             if (!visited.add(chat.id)) return
-            result += ChatHistoryEntry(chat, depth)
-            children[chat.id]
-                .orEmpty()
-                .sortedByDescending { latestActivity(it) }
-                .forEach { append(it, depth + 1) }
+            val orderedChildren =
+                children[chat.id]
+                    .orEmpty()
+                    .filterNot { it.id in visited }
+                    .sortedByDescending { latestActivity(it) }
+            result +=
+                ChatHistoryEntry(
+                    chat = chat,
+                    depth = depth,
+                    isLastChild = isLastChild,
+                    ancestorContinues = ancestorContinues,
+                    directChildCount = orderedChildren.size,
+                )
+            val nextAncestorContinues =
+                if (depth == 0) {
+                    emptyList()
+                } else {
+                    ancestorContinues + !isLastChild
+                }
+            orderedChildren.forEachIndexed { index, child ->
+                append(
+                    chat = child,
+                    depth = depth + 1,
+                    isLastChild = index == orderedChildren.lastIndex,
+                    ancestorContinues = nextAncestorContinues,
+                )
+            }
         }
 
         chats
             .filter { it.parentChatId == null || it.parentChatId !in byId || it.parentChatId == it.id }
             .sortedByDescending { latestActivity(it) }
-            .forEach { append(it, 0) }
+            .forEach { append(it, depth = 0, isLastChild = true, ancestorContinues = emptyList()) }
 
         chats
             .filterNot { it.id in visited }
             .sortedByDescending { latestActivity(it) }
-            .forEach { append(it, 0) }
+            .forEach { append(it, depth = 0, isLastChild = true, ancestorContinues = emptyList()) }
 
         return result
     }
