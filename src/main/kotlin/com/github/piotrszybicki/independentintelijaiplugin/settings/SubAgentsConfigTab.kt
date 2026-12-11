@@ -1,11 +1,22 @@
 package com.github.piotrszybicki.independentintelijaiplugin.settings
 
+import com.github.piotrszybicki.independentintelijaiplugin.agents.AgentMcpSelection
+import com.github.piotrszybicki.independentintelijaiplugin.agents.AgentToolPolicy
+import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpService
+import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpTool
+import com.github.piotrszybicki.independentintelijaiplugin.tools.ToolCatalog
+import com.intellij.openapi.progress.ProgressIndicator
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.progress.Task
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.ValidationInfo
 import com.intellij.ui.ColoredListCellRenderer
 import com.intellij.ui.JBSplitter
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.components.JBCheckBox
+import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
@@ -24,6 +35,7 @@ import javax.swing.JPanel
 import javax.swing.ListSelectionModel
 
 internal class SubAgentsConfigTab(
+    private val project: Project,
     initialJsonText: String,
     initialState: WorkspaceConfigurationState.State,
 ) : WorkspaceConfigTab {
@@ -33,9 +45,9 @@ internal class SubAgentsConfigTab(
         var name: String = "",
         var description: String = "",
         var prompt: String = "",
-        var tools: String = "",
+        var tools: MutableList<String> = mutableListOf(),
         var overrideMcpTools: Boolean = false,
-        var mcpTools: String = "",
+        var mcpTools: MutableList<String> = mutableListOf(),
         var skills: String = "",
         var specTemplate: String = "",
         var configurationName: String = "",
@@ -74,9 +86,13 @@ internal class SubAgentsConfigTab(
     private val descriptionField = JBTextField(32)
     private val providerCombo = ComboBox<String>()
     private val modelField = JBTextField(24)
-    private val toolsField = JBTextField(32)
+    private val toolsSummaryLabel = JBLabel()
+    private val chooseToolsButton = JButton("Choose Tools…")
+    private val inheritToolsButton = JButton("Inherit Defaults")
     private val overrideMcpBox = JBCheckBox("Override MCP tools")
-    private val mcpToolsField = JBTextField(32)
+    private val mcpToolsSummaryLabel = JBLabel()
+    private val chooseMcpToolsButton = JButton("Choose MCP Tools…")
+    private val clearMcpToolsButton = JButton("None")
     private val skillsField = JBTextField(32)
     private val specTemplateField = JBTextField(32)
     private val promptArea = JBTextArea(8, 36).apply { lineWrap = true }
@@ -91,9 +107,9 @@ internal class SubAgentsConfigTab(
                     name = entry.name,
                     description = entry.description,
                     prompt = entry.prompt,
-                    tools = entry.tools.joinToString(", "),
+                    tools = entry.tools.toMutableList(),
                     overrideMcpTools = entry.overrideMcpTools,
-                    mcpTools = entry.mcpTools.joinToString(", "),
+                    mcpTools = entry.mcpTools.toMutableList(),
                     skills = entry.skills.joinToString(", "),
                     specTemplate = entry.specTemplate,
                     configurationName = entry.configurationName,
@@ -137,9 +153,9 @@ internal class SubAgentsConfigTab(
                     name = draft.name.trim(),
                     description = draft.description.trim(),
                     prompt = draft.prompt.trim(),
-                    tools = splitCsv(draft.tools),
+                    tools = cleanList(draft.tools),
                     overrideMcpTools = draft.overrideMcpTools,
-                    mcpTools = splitCsv(draft.mcpTools),
+                    mcpTools = cleanList(draft.mcpTools),
                     skills = splitCsv(draft.skills),
                     specTemplate = draft.specTemplate.trim(),
                     configurationName = draft.configurationName.trim(),
@@ -176,13 +192,19 @@ internal class SubAgentsConfigTab(
                 row("Description:") { cell(descriptionField).align(AlignX.FILL) }
                 row("Provider:") { cell(providerCombo).align(AlignX.FILL) }
                 row("Model override:") { cell(modelField).align(AlignX.FILL) }
-                row("Tools (CSV):") {
-                    cell(toolsField).align(AlignX.FILL)
-                }.rowComment("Comma-separated built-in tool names; leave blank to inherit.")
+                row("Built-in tools:") {
+                    cell(toolsSummaryLabel)
+                    cell(chooseToolsButton)
+                    cell(inheritToolsButton)
+                }
                 row { cell(overrideMcpBox) }
-                row("MCP tools (CSV):") {
-                    cell(mcpToolsField).align(AlignX.FILL)
-                }.rowComment("Selectors like github/*, *, or qualified tool names.")
+                indent {
+                    row("MCP tools:") {
+                        cell(mcpToolsSummaryLabel)
+                        cell(chooseMcpToolsButton)
+                        cell(clearMcpToolsButton)
+                    }
+                }
                 row("Skills (CSV):") { cell(skillsField).align(AlignX.FILL) }
                 row("Spec template:") { cell(specTemplateField).align(AlignX.FILL) }
                 row("System prompt:") { scrollCell(promptArea).align(AlignX.FILL) }
@@ -200,9 +222,103 @@ internal class SubAgentsConfigTab(
             commitCurrent()
             loadDraft(agentList.selectedValue)
         }
-        overrideMcpBox.addActionListener {
-            mcpToolsField.isEnabled = overrideMcpBox.isSelected && activeDraft != null
+        chooseToolsButton.addActionListener { chooseBuiltInTools() }
+        inheritToolsButton.addActionListener {
+            val draft = activeDraft ?: return@addActionListener
+            draft.tools = mutableListOf()
+            refreshToolSummaries(draft)
         }
+        overrideMcpBox.addActionListener {
+            val draft = activeDraft ?: return@addActionListener
+            draft.overrideMcpTools = overrideMcpBox.isSelected
+            refreshToolSummaries(draft)
+        }
+        chooseMcpToolsButton.addActionListener { chooseMcpTools() }
+        clearMcpToolsButton.addActionListener {
+            val draft = activeDraft ?: return@addActionListener
+            draft.overrideMcpTools = true
+            draft.mcpTools = mutableListOf()
+            overrideMcpBox.isSelected = true
+            refreshToolSummaries(draft)
+        }
+    }
+
+    private fun chooseBuiltInTools() {
+        val draft = activeDraft ?: return
+        val initial = resolveInitialBuiltInTools(draft.tools)
+        val dialog = ToolSelectionDialog(project, initial)
+        if (!dialog.showAndGet()) return
+        draft.tools = dialog.selectedTools.sorted().toMutableList()
+        refreshToolSummaries(draft)
+    }
+
+    private fun resolveInitialBuiltInTools(configured: List<String>): Set<String> {
+        if (configured.isEmpty()) {
+            return ToolCatalog.parse(WorkspaceConfigurationState.getInstance(project).state.enabledTools)
+        }
+        val policy = AgentToolPolicy.of(configured)
+        val allNames = ToolCatalog.entries.map { it.name }
+        val defaults = ToolCatalog.parse(WorkspaceConfigurationState.getInstance(project).state.enabledTools)
+        val base =
+            when {
+                policy.saysNothing -> defaults
+                policy.allowed != null || policy.takesAll || policy.denied.isNotEmpty() ->
+                    allNames.filterTo(mutableSetOf()) { policy.keeps(it) }
+                else -> defaults
+            }
+        return (base + policy.additions).filterTo(mutableSetOf()) { it !in policy.denied }
+    }
+
+    private fun chooseMcpTools() {
+        val draft = activeDraft ?: return
+        var entries = emptyList<McpToolSelectionDialog.McpToolEntry>()
+        val task =
+            object : Task.Modal(project, "Loading MCP Tools", false) {
+                override fun run(indicator: ProgressIndicator) {
+                    indicator.isIndeterminate = true
+                    entries =
+                        runCatching {
+                            McpService
+                                .getInstance(project)
+                                .allTools()
+                                .filterIsInstance<McpTool>()
+                                .map { tool ->
+                                    McpToolSelectionDialog.McpToolEntry(
+                                        serverName = tool.serverName,
+                                        toolName = tool.toolName,
+                                        qualifiedName = tool.name,
+                                        description = tool.toolDescription,
+                                    )
+                                }
+                        }.getOrDefault(emptyList())
+                }
+
+                override fun onSuccess() {
+                    if (entries.isEmpty()) {
+                        Messages.showInfoMessage(
+                            project,
+                            "No connected MCP tools were found. Configure and enable an MCP server first.",
+                            "Select MCP Tools",
+                        )
+                        return
+                    }
+                    val preselected =
+                        if (draft.mcpTools.isEmpty()) {
+                            emptySet()
+                        } else {
+                            entries
+                                .filter { AgentMcpSelection.includes(draft.mcpTools, it.serverName, it.qualifiedName) }
+                                .mapTo(mutableSetOf()) { it.qualifiedName }
+                        }
+                    val dialog = McpToolSelectionDialog(project, entries, preselected)
+                    if (!dialog.showAndGet()) return
+                    draft.overrideMcpTools = true
+                    draft.mcpTools = dialog.selectedTools.sorted().toMutableList()
+                    overrideMcpBox.isSelected = true
+                    refreshToolSummaries(draft)
+                }
+            }
+        ProgressManager.getInstance().run(task)
     }
 
     private fun addAgent() {
@@ -220,9 +336,9 @@ internal class SubAgentsConfigTab(
                 name = "${selected.name}-copy",
                 description = selected.description,
                 prompt = selected.prompt,
-                tools = selected.tools,
+                tools = selected.tools.toMutableList(),
                 overrideMcpTools = selected.overrideMcpTools,
-                mcpTools = selected.mcpTools,
+                mcpTools = selected.mcpTools.toMutableList(),
                 skills = selected.skills,
                 specTemplate = selected.specTemplate,
                 configurationName = selected.configurationName,
@@ -252,9 +368,7 @@ internal class SubAgentsConfigTab(
         val selectedProvider = providerCombo.selectedItem as? String
         draft.configurationName = if (selectedProvider == ACTIVE_PROVIDER_OPTION) "" else selectedProvider.orEmpty()
         draft.model = modelField.text
-        draft.tools = toolsField.text
         draft.overrideMcpTools = overrideMcpBox.isSelected
-        draft.mcpTools = mcpToolsField.text
         draft.skills = skillsField.text
         draft.specTemplate = specTemplateField.text
         draft.prompt = promptArea.text
@@ -270,7 +384,8 @@ internal class SubAgentsConfigTab(
             descriptionField.isEnabled = enabled
             providerCombo.isEnabled = enabled
             modelField.isEnabled = enabled
-            toolsField.isEnabled = enabled
+            chooseToolsButton.isEnabled = enabled
+            inheritToolsButton.isEnabled = enabled
             overrideMcpBox.isEnabled = enabled
             skillsField.isEnabled = enabled
             specTemplateField.isEnabled = enabled
@@ -280,10 +395,11 @@ internal class SubAgentsConfigTab(
                 descriptionField.text = ""
                 providerCombo.selectedItem = ACTIVE_PROVIDER_OPTION
                 modelField.text = ""
-                toolsField.text = ""
+                toolsSummaryLabel.text = ""
                 overrideMcpBox.isSelected = false
-                mcpToolsField.text = ""
-                mcpToolsField.isEnabled = false
+                mcpToolsSummaryLabel.text = ""
+                chooseMcpToolsButton.isEnabled = false
+                clearMcpToolsButton.isEnabled = false
                 skillsField.text = ""
                 specTemplateField.text = ""
                 promptArea.text = ""
@@ -295,16 +411,43 @@ internal class SubAgentsConfigTab(
             ensureComboContains(providerItem)
             providerCombo.selectedItem = providerItem
             modelField.text = draft.model
-            toolsField.text = draft.tools
             overrideMcpBox.isSelected = draft.overrideMcpTools
-            mcpToolsField.text = draft.mcpTools
-            mcpToolsField.isEnabled = draft.overrideMcpTools
+            refreshToolSummaries(draft)
             skillsField.text = draft.skills
             specTemplateField.text = draft.specTemplate
             promptArea.text = draft.prompt
         } finally {
             updating = false
         }
+    }
+
+    private fun refreshToolSummaries(draft: Draft) {
+        toolsSummaryLabel.text =
+            if (draft.tools.isEmpty()) {
+                "Inherits workspace defaults"
+            } else {
+                val preview = draft.tools.take(3).joinToString(", ")
+                val suffix = if (draft.tools.size > 3) " +${draft.tools.size - 3} more" else ""
+                "${draft.tools.size} selected ($preview$suffix)"
+            }
+        toolsSummaryLabel.toolTipText = draft.tools.joinToString(", ").ifBlank { "Inherits workspace default tools" }
+        inheritToolsButton.isEnabled = draft.tools.isNotEmpty()
+
+        val mcpEnabled = draft.overrideMcpTools
+        chooseMcpToolsButton.isEnabled = mcpEnabled
+        clearMcpToolsButton.isEnabled = mcpEnabled
+        mcpToolsSummaryLabel.text =
+            when {
+                !mcpEnabled -> "Inherits workspace MCP defaults"
+                draft.mcpTools.isEmpty() -> "None (no MCP tools)"
+                else -> {
+                    val preview = draft.mcpTools.take(3).joinToString(", ")
+                    val suffix = if (draft.mcpTools.size > 3) " +${draft.mcpTools.size - 3} more" else ""
+                    "${draft.mcpTools.size} selected ($preview$suffix)"
+                }
+            }
+        mcpToolsSummaryLabel.toolTipText =
+            if (!mcpEnabled) "Inherits workspace MCP defaults" else draft.mcpTools.joinToString(", ").ifBlank { "None" }
     }
 
     private fun refillProviderCombo() {
@@ -320,13 +463,14 @@ internal class SubAgentsConfigTab(
         model.addElement(item)
     }
 
-    private fun splitCsv(text: String): MutableList<String> =
-        text
-            .split(',')
+    private fun cleanList(items: List<String>): MutableList<String> =
+        items
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .distinct()
             .toMutableList()
+
+    private fun splitCsv(text: String): MutableList<String> = cleanList(text.split(','))
 
     private fun parseProviderNames(text: String): List<String> =
         runCatching { AgentConfiguration.parseAll(text).map { it.name } }.getOrDefault(emptyList())
