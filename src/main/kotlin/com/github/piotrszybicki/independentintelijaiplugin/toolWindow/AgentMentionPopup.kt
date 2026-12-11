@@ -2,9 +2,7 @@ package com.github.piotrszybicki.independentintelijaiplugin.toolWindow
 
 import com.github.piotrszybicki.independentintelijaiplugin.agents.AgentCatalog
 import com.github.piotrszybicki.independentintelijaiplugin.agents.AgentDefinition
-import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfiguration
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfigurations
-import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentRosterConfig
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
@@ -52,9 +50,7 @@ internal class AgentMentionPopup(
             JBPopupFactory
                 .getInstance()
                 .createMessage(
-                    "No agents are defined. Write one into the \"${AgentRosterConfig.SECTION}\" section " +
-                        "of the ${AgentConfiguration.FILE_NAME} selected by " +
-                        "${AgentConfiguration.PATH_ENV_VAR}.",
+                    "No agents are defined. Add one in Workspace Configuration (Sub-Agents tab).",
                 ).show(at)
             return
         }

@@ -2,7 +2,6 @@ package com.github.piotrszybicki.independentintelijaiplugin.tools
 
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentTool
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfigurations
-import com.github.piotrszybicki.independentintelijaiplugin.settings.FindInFilesConfig
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.intellij.find.FindModel
@@ -120,7 +119,7 @@ class FindInFilesTool(
         if (query.isEmpty()) return "Error: missing 'query'"
 
         blockedBy(query)?.let { phrase ->
-            return "Error: \"$phrase\" is blocked in this project's \"${FindInFilesConfig.SECTION}\" " +
+            return "Error: \"$phrase\" is blocked in this workspace's Find in Files " +
                 "settings -- it matches too much of the project to be worth listing. Search for " +
                 "something more specific, or use find_usages if it is a declaration you are after."
         }
