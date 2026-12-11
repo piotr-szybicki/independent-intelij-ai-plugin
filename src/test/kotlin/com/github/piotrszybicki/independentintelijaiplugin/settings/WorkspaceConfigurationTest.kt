@@ -1,6 +1,5 @@
 package com.github.piotrszybicki.independentintelijaiplugin.settings
 
-import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpServerConfig
 import com.intellij.configurationStore.deserialize
 import com.intellij.configurationStore.serialize
 import org.junit.Assert.assertEquals
@@ -14,7 +13,7 @@ class WorkspaceConfigurationTest {
     fun `workspace state round-trips through IntelliJ XML serializer`() {
         val original =
             WorkspaceConfigurationState.State(
-                importedFromLegacyJson = true,
+                initializedFromAppDefaults = true,
                 activeConfiguration = "Anthropic Claude",
                 activeModel = "claude-opus-5",
                 maxIterations = 25,
@@ -33,11 +32,13 @@ class WorkspaceConfigurationTest {
                             requestTimeoutSeconds = 120,
                         ),
                     ),
-                mcpServerPreferences =
+                mcpServers =
                     mutableListOf(
-                        WorkspaceConfigurationState.McpServerPreferenceState(
-                            serverName = "github",
-                            enabled = false,
+                        WorkspaceConfigurationState.McpServerState(
+                            name = "github",
+                            url = "https://api.githubcopilot.com/mcp/",
+                            headers = mutableMapOf("Authorization" to "Bearer \${env:GITHUB_PAT}"),
+                            enabled = true,
                             restrictTools = true,
                             tools = mutableListOf("get_me", "get_commit"),
                         ),
@@ -121,58 +122,42 @@ class WorkspaceConfigurationTest {
     }
 
     @Test
-    fun `mcp preferences override workspace enabled flag and tool allowlist while preserving auth`() {
-        val server =
-            McpServerConfig(
-                name = "github",
-                url = "https://api.githubcopilot.com/mcp/",
-                headers = mapOf("Authorization" to "Bearer \${env:GITHUB_PAT}"),
-                enabled = true,
-                tools = null,
-            )
+    fun `toMcpServers converts workspace MCP servers directly`() {
         val state =
             WorkspaceConfigurationState.State(
-                mcpServerPreferences =
+                mcpServers =
                     mutableListOf(
-                        WorkspaceConfigurationState.McpServerPreferenceState(
-                            serverName = "github",
+                        WorkspaceConfigurationState.McpServerState(
+                            name = "github",
+                            url = "https://api.githubcopilot.com/mcp/",
+                            headers = mutableMapOf("Authorization" to "Bearer \${env:GITHUB_PAT}"),
                             enabled = false,
                             restrictTools = true,
                             tools = mutableListOf("get_me", "get_commit"),
                         ),
+                        WorkspaceConfigurationState.McpServerState(
+                            name = "local-fs",
+                            command = "npx",
+                            args = mutableListOf("-y", "@modelcontextprotocol/server-filesystem", "."),
+                            env = mutableMapOf("NODE_ENV" to "production"),
+                            enabled = true,
+                            restrictTools = false,
+                        ),
                     ),
             )
 
-        val merged = WorkspaceConfigurationMerger.applyMcpPreferences(listOf(server), state).single()
-        assertEquals(server.url, merged.url)
-        assertEquals(server.headers, merged.headers)
-        assertFalse(merged.enabled)
-        assertEquals(listOf("get_me", "get_commit"), merged.tools)
+        val servers = WorkspaceConfigurationMerger.toMcpServers(state)
+        assertEquals(2, servers.size)
+        assertEquals("https://api.githubcopilot.com/mcp/", servers[0].url)
+        assertFalse(servers[0].enabled)
+        assertEquals(listOf("get_me", "get_commit"), servers[0].tools)
+        assertTrue(servers[1].isStdio)
+        assertEquals("npx", servers[1].command)
+        assertNull(servers[1].tools)
     }
 
     @Test
-    fun `legacy JSON and app settings import once without overwriting later workspace edits`() {
-        val json =
-            """
-            {
-              "usage-database": { "url": "jdbc:mysql://localhost/db", "enabled": false },
-              "find-in-files": { "blocked-phrases": ["do-not-search"] },
-              "summarizer": { "configuration": "OpenAI GPT", "model": "gpt-5-mini", "max-tokens": 800 },
-              "conversation-defaults": {
-                "tools": ["read_project_file"],
-                "skills": ["write-tests"],
-                "max-tool-output-tokens": 900,
-                "check-tool-output-tokens": false
-              },
-              "agents": [
-                { "name": "planner", "description": "Plans work", "prompt": "Plan carefully", "tools": ["read_project_file"] }
-              ],
-              "mcpServers": {
-                "github": { "url": "https://api.githubcopilot.com/mcp/", "tools": ["get_me"] }
-              },
-              "providers": []
-            }
-            """.trimIndent()
+    fun `app defaults import once without overwriting later workspace edits`() {
         val appState =
             AICodingAgentSettingsState.State(
                 activeConfiguration = "OpenAI GPT",
@@ -182,24 +167,16 @@ class WorkspaceConfigurationTest {
             )
         val target = WorkspaceConfigurationState.State()
 
-        WorkspaceConfigurationMerger.importLegacy(json, appState, target)
+        WorkspaceConfigurationMerger.importAppDefaults(appState, target)
 
-        assertTrue(target.importedFromLegacyJson)
+        assertTrue(target.initializedFromAppDefaults)
         assertEquals("OpenAI GPT", target.activeConfiguration)
         assertEquals("gpt-5", target.activeModel)
         assertEquals(18, target.maxIterations)
         assertFalse(target.confirmMcpToolCalls)
-        assertFalse(target.usageDatabaseEnabled)
-        assertEquals(listOf("do-not-search"), target.findInFilesBlockedPhrases)
-        assertEquals("planner", target.agents.single().name)
-        assertEquals("gpt-5-mini", target.summarizer.model)
-        assertEquals(900, target.conversationDefaults.maxToolOutputTokens)
-        assertFalse(target.conversationDefaults.checkToolOutputTokens)
-        assertEquals(listOf("get_me"), target.mcpServerPreferences.single().tools)
 
-        // Mutate workspace state and verify a second import is a no-op.
         target.maxIterations = 42
-        WorkspaceConfigurationMerger.importLegacy(json, appState, target)
+        WorkspaceConfigurationMerger.importAppDefaults(appState, target)
         assertEquals(42, target.maxIterations)
     }
 

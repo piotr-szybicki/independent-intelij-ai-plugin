@@ -1,5 +1,6 @@
 package com.github.piotrszybicki.independentintelijaiplugin.settings
 
+import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpServerConfig
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillRoot
 import com.github.piotrszybicki.independentintelijaiplugin.tools.ToolCatalog
 import com.intellij.openapi.components.PersistentStateComponent
@@ -20,11 +21,17 @@ class WorkspaceConfigurationState : PersistentStateComponent<WorkspaceConfigurat
         var requestTimeoutSeconds: Int = UNSET_INT,
     )
 
-    data class McpServerPreferenceState(
-        var serverName: String = "",
+    data class McpServerState(
+        var name: String = "",
+        var command: String = "",
+        var args: MutableList<String> = mutableListOf(),
+        var env: MutableMap<String, String> = mutableMapOf(),
+        var url: String = "",
+        var headers: MutableMap<String, String> = mutableMapOf(),
         var enabled: Boolean = true,
         var restrictTools: Boolean = false,
         var tools: MutableList<String> = mutableListOf(),
+        var timeoutSeconds: Int = McpServerConfig.DEFAULT_TIMEOUT_SECONDS,
     )
 
     data class AgentRosterEntryState(
@@ -59,7 +66,7 @@ class WorkspaceConfigurationState : PersistentStateComponent<WorkspaceConfigurat
     )
 
     data class State(
-        var importedFromLegacyJson: Boolean = false,
+        var initializedFromAppDefaults: Boolean = false,
         var activeConfiguration: String = "",
         var activeModel: String = "",
         var maxIterations: Int = DEFAULT_MAX_ITERATIONS,
@@ -68,7 +75,7 @@ class WorkspaceConfigurationState : PersistentStateComponent<WorkspaceConfigurat
         var skillPaths: String = SkillRoot.DEFAULT_PATHS,
         var enabledSkills: String = "",
         var providerPreferences: MutableList<ProviderPreferenceState> = mutableListOf(),
-        var mcpServerPreferences: MutableList<McpServerPreferenceState> = mutableListOf(),
+        var mcpServers: MutableList<McpServerState> = mutableListOf(),
         var agents: MutableList<AgentRosterEntryState> = mutableListOf(),
         var conversationDefaults: ConversationDefaultsState = ConversationDefaultsState(),
         var summarizer: SummarizerState = SummarizerState(),

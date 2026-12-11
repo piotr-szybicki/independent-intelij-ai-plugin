@@ -19,16 +19,18 @@ import javax.swing.JTable
 import javax.swing.JTextField
 import javax.swing.table.DefaultTableModel
 
-class AddMcpServerDialog : DialogWrapper(true) {
-    private val serverName = JTextField(30)
+class AddMcpServerDialog(
+    initial: McpServerConfig? = null,
+) : DialogWrapper(true) {
+    private val serverName = JTextField(initial?.name.orEmpty(), 30)
     private val transportCombo = ComboBox(DefaultComboBoxModel(arrayOf(TRANSPORT_HTTP, TRANSPORT_STDIO)))
 
-    private val address = JTextField(30)
+    private val address = JTextField(initial?.url.orEmpty(), 30)
     private val headers = DefaultTableModel(arrayOf("Header", "Value"), 0)
     private val headersTable = JTable(headers)
 
-    private val commandField = JTextField(30)
-    private val argsField = JTextField(30)
+    private val commandField = JTextField(initial?.command.orEmpty(), 30)
+    private val argsField = JTextField(initial?.args.orEmpty().joinToString(" "), 30)
     private val envModel = DefaultTableModel(arrayOf("Variable", "Value"), 0)
     private val envTable = JTable(envModel)
 
@@ -36,7 +38,10 @@ class AddMcpServerDialog : DialogWrapper(true) {
     private val transportCards = JPanel(cardLayout)
 
     init {
-        title = "Add MCP Server"
+        title = if (initial == null) "Add MCP Server" else "Edit MCP Server"
+        initial?.headers?.forEach { (key, value) -> headers.addRow(arrayOf(key, value)) }
+        initial?.env?.forEach { (key, value) -> envModel.addRow(arrayOf(key, value)) }
+        transportCombo.selectedItem = if (initial?.isStdio == true) TRANSPORT_STDIO else TRANSPORT_HTTP
         transportCombo.addActionListener {
             cardLayout.show(transportCards, selectedTransport())
         }
@@ -63,7 +68,7 @@ class AddMcpServerDialog : DialogWrapper(true) {
             }
         transportCards.add(httpPanel, TRANSPORT_HTTP)
         transportCards.add(stdioPanel, TRANSPORT_STDIO)
-        cardLayout.show(transportCards, TRANSPORT_HTTP)
+        cardLayout.show(transportCards, selectedTransport())
 
         return panel {
             row("Name:") { cell(serverName).align(AlignX.FILL) }

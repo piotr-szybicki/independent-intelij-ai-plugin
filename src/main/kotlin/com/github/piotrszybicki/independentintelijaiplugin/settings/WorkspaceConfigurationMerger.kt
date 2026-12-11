@@ -29,19 +29,22 @@ object WorkspaceConfigurationMerger {
         }
     }
 
-    fun applyMcpPreferences(
-        servers: List<McpServerConfig>,
-        state: WorkspaceConfigurationState.State,
-    ): List<McpServerConfig> {
-        val byName = state.mcpServerPreferences.associateBy { it.serverName }
-        return servers.map { server ->
-            val pref = byName[server.name] ?: return@map server
-            server.copy(
-                enabled = pref.enabled,
-                tools = if (pref.restrictTools) pref.tools.filter { it.isNotBlank() }.distinct() else null,
-            )
-        }
-    }
+    fun toMcpServers(state: WorkspaceConfigurationState.State): List<McpServerConfig> =
+        state.mcpServers
+            .filter { it.name.isNotBlank() && (it.command.isNotBlank() || it.url.isNotBlank()) }
+            .map { entry ->
+                McpServerConfig(
+                    name = entry.name.trim(),
+                    command = entry.command.trim().takeIf { it.isNotBlank() },
+                    args = entry.args.filter { it.isNotBlank() },
+                    env = entry.env.toMap(),
+                    url = entry.url.trim().takeIf { it.isNotBlank() },
+                    headers = entry.headers.toMap(),
+                    tools = if (entry.restrictTools) cleanList(entry.tools) else null,
+                    enabled = entry.enabled,
+                    timeoutSeconds = entry.timeoutSeconds.coerceAtLeast(1),
+                )
+            }
 
     fun toSections(state: WorkspaceConfigurationState.State): WorkspaceSections {
         val findInFiles = FindInFilesConfig(blockedPhrases = cleanList(state.findInFilesBlockedPhrases))
@@ -84,118 +87,38 @@ object WorkspaceConfigurationMerger {
         return WorkspaceSections(findInFiles, agents, summarizer, conversationDefaults)
     }
 
+    fun importAppDefaults(
+        appState: AICodingAgentSettingsState.State?,
+        target: WorkspaceConfigurationState.State,
+    ) {
+        if (target.initializedFromAppDefaults) return
+        if (appState != null) {
+            if (target.activeConfiguration.isBlank() && appState.activeConfiguration.isNotBlank()) {
+                target.activeConfiguration = appState.activeConfiguration
+            }
+            if (target.activeModel.isBlank() && appState.activeModel.isNotBlank()) {
+                target.activeModel = appState.activeModel
+            }
+            if (appState.maxIterations != WorkspaceConfigurationState.DEFAULT_MAX_ITERATIONS) {
+                target.maxIterations = appState.maxIterations
+            }
+            target.confirmMcpToolCalls = appState.confirmMcpToolCalls
+            if (appState.enabledTools != ToolCatalog.DEFAULT_ENABLED) {
+                target.enabledTools = appState.enabledTools
+            }
+            if (appState.skillPaths != SkillRoot.DEFAULT_PATHS) {
+                target.skillPaths = appState.skillPaths
+            }
+            if (appState.enabledSkills.isNotBlank()) {
+                target.enabledSkills = appState.enabledSkills
+            }
+        }
+        target.initializedFromAppDefaults = true
+    }
+
     private fun cleanList(items: List<String>): List<String> =
         items
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .distinct()
-
-    fun importLegacy(
-        jsonText: String?,
-        appState: AICodingAgentSettingsState.State?,
-        target: WorkspaceConfigurationState.State,
-    ) {
-        if (target.importedFromLegacyJson) return
-        importAppDefaults(appState, target)
-        if (!jsonText.isNullOrBlank()) {
-            importJsonSections(jsonText, target)
-        }
-        target.importedFromLegacyJson = true
-    }
-
-    private fun importAppDefaults(
-        appState: AICodingAgentSettingsState.State?,
-        target: WorkspaceConfigurationState.State,
-    ) {
-        if (appState == null) return
-        if (target.activeConfiguration.isBlank() && appState.activeConfiguration.isNotBlank()) {
-            target.activeConfiguration = appState.activeConfiguration
-        }
-        if (target.activeModel.isBlank() && appState.activeModel.isNotBlank()) {
-            target.activeModel = appState.activeModel
-        }
-        if (appState.maxIterations != WorkspaceConfigurationState.DEFAULT_MAX_ITERATIONS) {
-            target.maxIterations = appState.maxIterations
-        }
-        target.confirmMcpToolCalls = appState.confirmMcpToolCalls
-        if (appState.enabledTools != ToolCatalog.DEFAULT_ENABLED) {
-            target.enabledTools = appState.enabledTools
-        }
-        if (appState.skillPaths != SkillRoot.DEFAULT_PATHS) {
-            target.skillPaths = appState.skillPaths
-        }
-        if (appState.enabledSkills.isNotBlank()) {
-            target.enabledSkills = appState.enabledSkills
-        }
-    }
-
-    private fun importJsonSections(
-        jsonText: String,
-        target: WorkspaceConfigurationState.State,
-    ) {
-        runCatching { UsageDatabaseConfig.parse(jsonText) }.getOrNull()?.let { db ->
-            target.usageDatabaseEnabled = db.enabled
-        }
-        runCatching { FindInFilesConfig.parse(jsonText) }.getOrNull()?.let { find ->
-            if (find.blockedPhrases.isNotEmpty()) {
-                target.findInFilesBlockedPhrases = find.blockedPhrases.toMutableList()
-            }
-        }
-        runCatching { AgentRosterConfig.parse(jsonText) }.getOrNull()?.let { roster ->
-            if (roster.agents.isNotEmpty()) {
-                target.agents =
-                    roster.agents
-                        .map { entry ->
-                            WorkspaceConfigurationState.AgentRosterEntryState(
-                                name = entry.name,
-                                description = entry.description,
-                                prompt = entry.prompt,
-                                tools = entry.tools.toMutableList(),
-                                overrideMcpTools = entry.mcpTools != null,
-                                mcpTools = entry.mcpTools.orEmpty().toMutableList(),
-                                skills = entry.skills.toMutableList(),
-                                configurationName = entry.configurationName,
-                                model = entry.model,
-                            )
-                        }.toMutableList()
-            }
-        }
-        runCatching { SummarizerConfig.parse(jsonText) }.getOrNull()?.let { sum ->
-            target.summarizer =
-                WorkspaceConfigurationState.SummarizerState(
-                    configurationName = sum.configurationName,
-                    model = sum.model,
-                    maxTokens = sum.maxTokens,
-                    minInputTokens = sum.minInputTokens,
-                    thinking = sum.thinking.fileName,
-                    prompt = sum.prompt,
-                )
-        }
-        runCatching { ConversationDefaultsConfig.parse(jsonText) }.getOrNull()?.let { defaults ->
-            target.conversationDefaults =
-                WorkspaceConfigurationState.ConversationDefaultsState(
-                    overrideTools = defaults.tools != null,
-                    tools = defaults.tools.orEmpty().toMutableList(),
-                    overrideMcpTools = defaults.mcpTools != null,
-                    mcpTools = defaults.mcpTools.orEmpty().toMutableList(),
-                    skills = defaults.skills.toMutableList(),
-                    maxToolOutputTokens = defaults.maxToolOutputTokens,
-                    checkToolOutputTokens = defaults.checkToolOutputTokens,
-                )
-        }
-        runCatching { McpServerConfig.parseSettings(jsonText) }.getOrNull()?.let { servers ->
-            val importedPrefs =
-                servers.map { server ->
-                    WorkspaceConfigurationState.McpServerPreferenceState(
-                        serverName = server.name,
-                        enabled = server.enabled,
-                        restrictTools = server.tools != null,
-                        tools = server.tools.orEmpty().toMutableList(),
-                    )
-                }
-            if (importedPrefs.isNotEmpty()) {
-                target.mcpServerPreferences = importedPrefs.toMutableList()
-            }
-        }
-    }
 }

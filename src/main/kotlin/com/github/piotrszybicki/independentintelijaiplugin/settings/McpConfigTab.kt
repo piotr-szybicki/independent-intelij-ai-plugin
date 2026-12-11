@@ -30,61 +30,82 @@ import javax.swing.ListSelectionModel
 
 internal class McpConfigTab(
     private val project: Project,
-    initialJsonText: String,
     initialState: WorkspaceConfigurationState.State,
-    private val onReloadJson: () -> Unit,
 ) : WorkspaceConfigTab {
     override val title: String = "MCP Servers"
 
     private class Draft(
+        var config: McpServerConfig,
         var enabled: Boolean,
         var restrictTools: Boolean,
         var toolsText: String,
     )
 
-    private var servers: List<McpServerConfig> = parseServers(initialJsonText)
-    private val drafts: MutableMap<String, Draft> = mutableMapOf()
-    private val listModel = DefaultListModel<McpServerConfig>()
+    private val listModel = DefaultListModel<Draft>()
     private val confirmBox = JBCheckBox("Confirm MCP tool calls before running", initialState.confirmMcpToolCalls)
 
     private val serverList =
         JBList(listModel).apply {
             selectionMode = ListSelectionModel.SINGLE_SELECTION
             cellRenderer =
-                object : ColoredListCellRenderer<McpServerConfig>() {
+                object : ColoredListCellRenderer<Draft>() {
                     override fun customizeCellRenderer(
-                        list: JList<out McpServerConfig>,
-                        value: McpServerConfig,
+                        list: JList<out Draft>,
+                        value: Draft,
                         index: Int,
                         selected: Boolean,
                         hasFocus: Boolean,
                     ) {
-                        val enabled = drafts[value.name]?.enabled ?: value.enabled
-                        append(value.name, SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES)
-                        val tag = if (enabled) "  enabled" else "  disabled"
+                        append(value.config.name, SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES)
+                        val tag = if (value.enabled) "  enabled" else "  disabled"
                         append(tag, SimpleTextAttributes.GRAYED_SMALL_ATTRIBUTES)
                     }
                 }
         }
 
-    private var activeServer: String? = null
+    private var activeDraft: Draft? = null
     private var updating = false
 
+    private val editButton = JButton("Edit…")
+    private val removeButton = JButton("Remove")
     private val transportLabel = JBLabel()
     private val targetLabel = JBLabel()
     private val authLabel = JBLabel()
     private val enabledBox = JBCheckBox("Enable this server in this workspace")
     private val restrictToolsBox = JBCheckBox("Restrict to listed tool names (one per line)")
     private val toolsArea = JBTextArea(8, 36).apply { lineWrap = false }
+    private val discoverButton = JButton("Discover Tools")
 
     override val component: JComponent = buildUi()
 
     init {
-        seedDrafts(initialState)
-        refillList()
+        initialState.mcpServers.forEach { entry ->
+            val config =
+                McpServerConfig(
+                    name = entry.name,
+                    command = entry.command.takeIf { it.isNotBlank() },
+                    args = entry.args.toList(),
+                    env = entry.env.toMap(),
+                    url = entry.url.takeIf { it.isNotBlank() },
+                    headers = entry.headers.toMap(),
+                    tools = if (entry.restrictTools) entry.tools.toList() else null,
+                    enabled = entry.enabled,
+                    timeoutSeconds = entry.timeoutSeconds,
+                )
+            listModel.addElement(
+                Draft(
+                    config = config,
+                    enabled = entry.enabled,
+                    restrictTools = entry.restrictTools,
+                    toolsText = entry.tools.joinToString("\n"),
+                ),
+            )
+        }
         wireListeners()
         if (listModel.size() > 0) {
             serverList.selectedIndex = 0
+        } else {
+            loadSelection(null)
         }
     }
 
@@ -93,39 +114,32 @@ internal class McpConfigTab(
     override fun applyTo(state: WorkspaceConfigurationState.State) {
         commitCurrent()
         state.confirmMcpToolCalls = confirmBox.isSelected
-        state.mcpServerPreferences =
-            drafts.entries
-                .map { (name, draft) ->
-                    WorkspaceConfigurationState.McpServerPreferenceState(
-                        serverName = name,
-                        enabled = draft.enabled,
-                        restrictTools = draft.restrictTools,
-                        tools =
-                            draft.toolsText
-                                .lines()
-                                .map { it.trim() }
-                                .filter { it.isNotBlank() }
-                                .distinct()
-                                .toMutableList(),
-                    )
-                }.toMutableList()
-    }
-
-    override fun reloadFromJson(jsonText: String) {
-        commitCurrent()
-        val previous = activeServer
-        servers = parseServers(jsonText)
-        for (server in servers) {
-            drafts.putIfAbsent(server.name, defaultDraft(server))
+        val updated = mutableListOf<WorkspaceConfigurationState.McpServerState>()
+        for (index in 0 until listModel.size()) {
+            val draft = listModel.getElementAt(index)
+            val cfg = draft.config
+            updated.add(
+                WorkspaceConfigurationState.McpServerState(
+                    name = cfg.name,
+                    command = cfg.command.orEmpty(),
+                    args = cfg.args.toMutableList(),
+                    env = cfg.env.toMutableMap(),
+                    url = cfg.url.orEmpty(),
+                    headers = cfg.headers.toMutableMap(),
+                    enabled = draft.enabled,
+                    restrictTools = draft.restrictTools,
+                    tools =
+                        draft.toolsText
+                            .lines()
+                            .map { it.trim() }
+                            .filter { it.isNotBlank() }
+                            .distinct()
+                            .toMutableList(),
+                    timeoutSeconds = cfg.timeoutSeconds,
+                ),
+            )
         }
-        refillList()
-        val index = servers.indexOfFirst { it.name == previous }.takeIf { it >= 0 } ?: 0
-        if (listModel.size() > 0) {
-            serverList.selectedIndex = index
-            loadSelection(serverList.selectedValue)
-        } else {
-            loadSelection(null)
-        }
+        state.mcpServers = updated
     }
 
     private fun buildUi(): JComponent {
@@ -136,7 +150,9 @@ internal class McpConfigTab(
 
         val toolbar =
             JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
-                add(JButton("Add MCP Server…").apply { addActionListener { addMcpServer() } })
+                add(JButton("Add…").apply { addActionListener { addMcpServer() } })
+                add(editButton.apply { addActionListener { editSelectedServer() } })
+                add(removeButton.apply { addActionListener { removeSelectedServer() } })
             }
 
         val left =
@@ -148,10 +164,10 @@ internal class McpConfigTab(
 
         val right =
             panel {
-                group("Server Connection (from Auth JSON)") {
+                group("Server Connection") {
                     row("Transport:") { cell(transportLabel) }
                     row("Target:") { cell(targetLabel).align(AlignX.FILL) }
-                    row("Auth / Env:") { cell(authLabel).align(AlignX.FILL) }
+                    row("Headers / Env:") { cell(authLabel).align(AlignX.FILL) }
                 }
                 group("Workspace Preferences") {
                     row { cell(enabledBox) }
@@ -159,14 +175,12 @@ internal class McpConfigTab(
                     row {
                         scrollCell(toolsArea).align(AlignX.FILL)
                     }.rowComment("Leave unchecked to expose every tool the server offers.")
-                    row {
-                        button("Discover Tools") { discoverSelectedTools() }
-                    }
+                    row { cell(discoverButton) }
                 }
             }.apply { border = JBUI.Borders.empty(4, 12) }
 
         val split =
-            JBSplitter(false, 0.32f).apply {
+            JBSplitter(false, 0.34f).apply {
                 firstComponent = left
                 secondComponent = JBScrollPane(right).apply { border = JBUI.Borders.empty() }
             }
@@ -175,28 +189,6 @@ internal class McpConfigTab(
             add(top, BorderLayout.NORTH)
             add(split, BorderLayout.CENTER)
         }
-    }
-
-    private fun seedDrafts(state: WorkspaceConfigurationState.State) {
-        val byName = state.mcpServerPreferences.associateBy { it.serverName }
-        for (server in servers) {
-            val pref = byName[server.name]
-            drafts[server.name] =
-                if (pref != null) {
-                    Draft(
-                        enabled = pref.enabled,
-                        restrictTools = pref.restrictTools,
-                        toolsText = pref.tools.joinToString("\n"),
-                    )
-                } else {
-                    defaultDraft(server)
-                }
-        }
-    }
-
-    private fun refillList() {
-        listModel.clear()
-        servers.forEach { listModel.addElement(it) }
     }
 
     private fun wireListeners() {
@@ -210,36 +202,39 @@ internal class McpConfigTab(
             serverList.repaint()
         }
         restrictToolsBox.addActionListener {
-            toolsArea.isEnabled = restrictToolsBox.isSelected && activeServer != null
+            toolsArea.isEnabled = restrictToolsBox.isSelected && activeDraft != null
             commitCurrent()
         }
+        discoverButton.addActionListener { discoverSelectedTools() }
     }
 
     private fun commitCurrent() {
         if (updating) return
-        val name = activeServer ?: return
-        val draft = drafts[name] ?: return
+        val draft = activeDraft ?: return
         draft.enabled = enabledBox.isSelected
         draft.restrictTools = restrictToolsBox.isSelected
         draft.toolsText = toolsArea.text
     }
 
-    private fun loadSelection(server: McpServerConfig?) {
+    private fun loadSelection(draft: Draft?) {
         updating = true
         try {
-            activeServer = server?.name
-            val hasServer = server != null
+            activeDraft = draft
+            val hasServer = draft != null
+            editButton.isEnabled = hasServer
+            removeButton.isEnabled = hasServer
             enabledBox.isEnabled = hasServer
             restrictToolsBox.isEnabled = hasServer
-            if (server == null) {
-                transportLabel.text = "No MCP servers defined in auth JSON."
+            discoverButton.isEnabled = hasServer
+            if (draft == null) {
+                transportLabel.text = "No MCP servers configured. Click Add… to create one."
                 targetLabel.text = ""
                 authLabel.text = ""
                 toolsArea.text = ""
                 toolsArea.isEnabled = false
                 return
             }
-            val draft = drafts.getOrPut(server.name) { defaultDraft(server) }
+            val server = draft.config
             transportLabel.text = if (server.isStdio) "stdio" else "HTTP"
             targetLabel.text = server.target
             authLabel.text =
@@ -258,25 +253,62 @@ internal class McpConfigTab(
     }
 
     private fun addMcpServer() {
+        commitCurrent()
         val dialog = AddMcpServerDialog()
         if (!dialog.showAndGet()) return
         val server = dialog.configuration()
-        try {
-            McpAuthJsonWriter.addServer(project, server)
-        } catch (e: Exception) {
-            Messages.showErrorDialog(project, e.message ?: e.toString(), "Add MCP Server")
+        if (hasServerNamed(server.name, excludeIndex = -1)) {
+            Messages.showErrorDialog(project, "A server named \"${server.name}\" already exists.", "Add MCP Server")
             return
         }
-        onReloadJson()
-        val index = servers.indexOfFirst { it.name == server.name }
-        if (index >= 0) {
-            serverList.selectedIndex = index
-            discoverSelectedTools()
+        val draft = Draft(config = server, enabled = true, restrictTools = false, toolsText = "")
+        listModel.addElement(draft)
+        serverList.selectedIndex = listModel.size() - 1
+        discoverSelectedTools()
+    }
+
+    private fun editSelectedServer() {
+        commitCurrent()
+        val index = serverList.selectedIndex
+        if (index < 0) return
+        val draft = listModel.getElementAt(index)
+        val dialog = AddMcpServerDialog(draft.config)
+        if (!dialog.showAndGet()) return
+        val updated = dialog.configuration()
+        if (hasServerNamed(updated.name, excludeIndex = index)) {
+            Messages.showErrorDialog(project, "A server named \"${updated.name}\" already exists.", "Edit MCP Server")
+            return
+        }
+        draft.config = updated
+        loadSelection(draft)
+        serverList.repaint()
+    }
+
+    private fun removeSelectedServer() {
+        val index = serverList.selectedIndex
+        if (index < 0) return
+        activeDraft = null
+        listModel.removeElementAt(index)
+        if (listModel.size() > 0) {
+            serverList.selectedIndex = index.coerceAtMost(listModel.size() - 1)
+        } else {
+            loadSelection(null)
         }
     }
 
+    private fun hasServerNamed(
+        name: String,
+        excludeIndex: Int,
+    ): Boolean {
+        for (index in 0 until listModel.size()) {
+            if (index != excludeIndex && listModel.getElementAt(index).config.name == name) return true
+        }
+        return false
+    }
+
     private fun discoverSelectedTools() {
-        val server = serverList.selectedValue ?: return
+        val draft = serverList.selectedValue ?: return
+        val server = draft.config
         ProgressManager.getInstance().run(
             object : Task.Modal(project, "Discovering MCP Tools for ${server.name}", false) {
                 private var result: McpService.Companion.ProbeToolsResult? = null
@@ -305,14 +337,4 @@ internal class McpConfigTab(
             },
         )
     }
-
-    private fun defaultDraft(server: McpServerConfig): Draft =
-        Draft(
-            enabled = server.enabled,
-            restrictTools = server.tools != null,
-            toolsText = server.tools.orEmpty().joinToString("\n"),
-        )
-
-    private fun parseServers(text: String): List<McpServerConfig> =
-        runCatching { McpServerConfig.parseSettings(text) }.getOrDefault(emptyList())
 }

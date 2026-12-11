@@ -1,13 +1,12 @@
 package com.github.piotrszybicki.independentintelijaiplugin.agents
 
-import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfiguration
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfigurations
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentRosterConfig
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentRosterEntry
 import com.intellij.openapi.project.Project
 
 object AgentCatalog {
-    /** Every agent is defined in the JSON configuration named by INTELIJ_AI_SETTINGS. */
+    /** Every agent is defined in workspace configuration. */
     fun all(project: Project): List<AgentDefinition> =
         AgentConfigurations
             .getInstance(project)
@@ -21,7 +20,7 @@ object AgentCatalog {
     private fun definition(entry: AgentRosterEntry) =
         AgentDefinition(
             name = entry.name,
-            description = entry.description.ifBlank { "Defined in ${AgentConfiguration.FILE_NAME}." },
+            description = entry.description.ifBlank { "Configured sub-agent." },
             prompt = entry.prompt,
             tools = AgentToolPolicy.of(entry.tools),
             mcpTools = entry.mcpTools,

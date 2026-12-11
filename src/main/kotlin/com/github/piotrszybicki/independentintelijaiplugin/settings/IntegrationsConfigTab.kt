@@ -1,7 +1,6 @@
 package com.github.piotrszybicki.independentintelijaiplugin.settings
 
 import com.github.piotrszybicki.independentintelijaiplugin.logging.ModelUsageDatabase
-import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpServerConfig
 import com.github.piotrszybicki.independentintelijaiplugin.tools.tavilyToken
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
@@ -31,7 +30,6 @@ internal class IntegrationsConfigTab(
     private val authPathLabel = JBLabel()
     private val authStatusLabel = JBLabel()
     private val providersCountLabel = JBLabel()
-    private val mcpCountLabel = JBLabel()
     private val tavilyStatusLabel = JBLabel()
     private val databaseUrlLabel = JBLabel()
     private val databaseEnabledBox =
@@ -75,9 +73,6 @@ internal class IntegrationsConfigTab(
         val providers = runCatching { AgentConfiguration.parseAll(jsonText) }.getOrDefault(emptyList())
         providersCountLabel.text = "${providers.size} configured"
 
-        val mcpServers = runCatching { McpServerConfig.parseSettings(jsonText) }.getOrDefault(emptyList())
-        mcpCountLabel.text = "${mcpServers.size} configured"
-
         val tavily = runCatching { tavilyToken(jsonText) }.getOrNull()
         tavilyStatusLabel.text =
             when {
@@ -99,7 +94,6 @@ internal class IntegrationsConfigTab(
                     row("File path:") { cell(authPathLabel).align(AlignX.FILL) }
                     row("Status:") { cell(authStatusLabel).align(AlignX.FILL) }
                     row("Providers:") { cell(providersCountLabel) }
-                    row("MCP servers:") { cell(mcpCountLabel) }
                     row("Tavily web search:") { cell(tavilyStatusLabel) }
                     row {
                         button("Reload Auth JSON") { onReloadJson() }

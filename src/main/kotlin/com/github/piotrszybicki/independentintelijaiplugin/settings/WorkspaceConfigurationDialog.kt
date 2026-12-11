@@ -25,7 +25,7 @@ class WorkspaceConfigurationDialog(
         tabs =
             listOf(
                 ProvidersConfigTab(jsonText, workspaceState, ::reloadAllFromJson),
-                McpConfigTab(project, jsonText, workspaceState, ::reloadAllFromJson),
+                McpConfigTab(project, workspaceState),
                 SubAgentsConfigTab(project, jsonText, workspaceState),
                 DefaultsConfigTab(project, workspaceState),
                 SummarizerConfigTab(jsonText, workspaceState),
@@ -57,7 +57,7 @@ class WorkspaceConfigurationDialog(
     override fun doOKAction() {
         val previousDatabase = configurations.usageDatabase().database
         tabs.forEach { it.applyTo(workspaceState) }
-        workspaceState.importedFromLegacyJson = true
+        workspaceState.initializedFromAppDefaults = true
         val updatedDatabase = configurations.usageDatabase().database
         if (previousDatabase != updatedDatabase) {
             ModelUsageDatabase.close()

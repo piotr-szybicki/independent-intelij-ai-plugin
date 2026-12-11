@@ -78,10 +78,6 @@ class AgentConfigurations(
     override fun rewrite(
         configurations: List<AgentConfiguration>,
         database: UsageDatabaseConfig,
-        findInFiles: FindInFilesConfig,
-        agents: AgentRosterConfig,
-        summarizer: SummarizerConfig,
-        conversationDefaults: ConversationDefaultsConfig,
     ): String? =
         "Configuration is read from \$${AgentConfiguration.PATH_ENV_VAR} only and is never written by the plugin."
 
@@ -126,9 +122,9 @@ class AgentConfigurations(
 
     private fun workspaceState(): WorkspaceConfigurationState.State {
         val state = WorkspaceConfigurationState.getInstance(project).state
-        if (!state.importedFromLegacyJson) {
+        if (!state.initializedFromAppDefaults) {
             val appState = runCatching { AICodingAgentSettingsState.getInstance().state }.getOrNull()
-            WorkspaceConfigurationMerger.importLegacy(text(), appState, state)
+            WorkspaceConfigurationMerger.importAppDefaults(appState, state)
         }
         return state
     }
