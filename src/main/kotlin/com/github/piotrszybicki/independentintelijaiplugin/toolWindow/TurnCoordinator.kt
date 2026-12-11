@@ -10,8 +10,8 @@ import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.Approva
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ChatMessage
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.HistoryCompaction
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ReasoningOptions
-import com.github.piotrszybicki.independentintelijaiplugin.settings.AICodingAgentSettingsState
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfigurations
+import com.github.piotrszybicki.independentintelijaiplugin.settings.WorkspaceConfigurationState
 import com.github.piotrszybicki.independentintelijaiplugin.tools.AskTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.SummarizeTool
 import com.google.gson.JsonObject
@@ -164,7 +164,7 @@ internal class TurnCoordinator(
                 .resolve(configurationName, providerBar.modelName)
         val model = configuration.model
         val maxTokens = maxOf(configuration.maxTokens, session.raisedMaxTokens)
-        val maxIterations = AICodingAgentSettingsState.getInstance().state.maxIterations
+        val maxIterations = WorkspaceConfigurationState.getInstance(project).state.maxIterations
         val outputDefaults = AgentConfigurations.getInstance(project).conversationDefaults().defaults
         val contextWindow = configuration.contextWindowTokens
         val agentPrompt = session.activeAgent?.prompt.orEmpty()

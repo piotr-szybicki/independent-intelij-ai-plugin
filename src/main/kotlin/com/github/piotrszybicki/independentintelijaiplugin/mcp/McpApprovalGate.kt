@@ -4,12 +4,17 @@ import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.Approva
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalDecision
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalRequest
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ToolExecutionContext
-import com.github.piotrszybicki.independentintelijaiplugin.settings.AICodingAgentSettingsState
+import com.github.piotrszybicki.independentintelijaiplugin.settings.WorkspaceConfigurationState
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
+import com.intellij.openapi.project.Project
 import java.util.UUID
 
-class McpApprovalGate {
+class McpApprovalGate(
+    private val confirmEnabled: () -> Boolean,
+) {
+    constructor(project: Project) : this({ WorkspaceConfigurationState.getInstance(project).state.confirmMcpToolCalls })
+
     private val gson = GsonBuilder().setPrettyPrinting().create()
 
     @Volatile
@@ -25,7 +30,7 @@ class McpApprovalGate {
         input: JsonObject,
         context: ToolExecutionContext = ToolExecutionContext("", "", ""),
     ): ApprovalDecision {
-        if (!AICodingAgentSettingsState.getInstance().state.confirmMcpToolCalls) {
+        if (!confirmEnabled()) {
             return ApprovalDecision.Approved()
         }
         val activeBroker = broker ?: return ApprovalDecision.Denied("No approval broker is available.")

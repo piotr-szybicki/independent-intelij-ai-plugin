@@ -11,8 +11,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 @Service(Service.Level.PROJECT)
-class AgentConfigurations :
-    ConfigurationFile,
+class AgentConfigurations(
+    private val project: Project,
+) : ConfigurationFile,
     ConfigurationSections,
     ConfigurationResolution {
     data class Loaded(
@@ -101,7 +102,7 @@ class AgentConfigurations :
             if (configurations.isEmpty()) {
                 Loaded(emptyList(), "${AgentConfiguration.FILE_NAME} has no configurations in it")
             } else {
-                Loaded(configurations, null)
+                Loaded(WorkspaceConfigurationMerger.applyProviderPreferences(configurations, workspaceState()), null)
             }
         } catch (e: AgentConfigurationException) {
             Loaded(emptyList(), "${AgentConfiguration.FILE_NAME} is ${e.message}")
@@ -121,17 +122,24 @@ class AgentConfigurations :
         listOf(
             load().error,
             usageDatabase().error,
-            findInFiles().error,
-            agents().error,
-            summarizer().error,
-            conversationDefaults().error,
         ).firstOrNull { it != null }
 
+    private fun workspaceState(): WorkspaceConfigurationState.State {
+        val state = WorkspaceConfigurationState.getInstance(project).state
+        if (!state.importedFromLegacyJson) {
+            val appState = runCatching { AICodingAgentSettingsState.getInstance().state }.getOrNull()
+            WorkspaceConfigurationMerger.importLegacy(text(), appState, state)
+        }
+        return state
+    }
+
     override fun usageDatabase(): LoadedDatabase {
-        val file = path ?: return LoadedDatabase(UsageDatabaseConfig.OFF, null)
-        if (!Files.exists(file)) return LoadedDatabase(UsageDatabaseConfig.OFF, null)
+        val state = workspaceState()
+        val file = path ?: return LoadedDatabase(UsageDatabaseConfig("", state.usageDatabaseEnabled), null)
+        if (!Files.exists(file)) return LoadedDatabase(UsageDatabaseConfig("", state.usageDatabaseEnabled), null)
         return try {
-            LoadedDatabase(UsageDatabaseConfig.parse(text().orEmpty()), null)
+            val parsed = UsageDatabaseConfig.parse(text().orEmpty())
+            LoadedDatabase(parsed.copy(enabled = state.usageDatabaseEnabled), null)
         } catch (e: AgentConfigurationException) {
             LoadedDatabase(UsageDatabaseConfig.OFF, "${AgentConfiguration.FILE_NAME} is ${e.message}")
         } catch (e: Exception) {
@@ -139,68 +147,17 @@ class AgentConfigurations :
         }
     }
 
-    override fun findInFiles(): LoadedFindInFiles {
-        val file = path ?: return LoadedFindInFiles(FindInFilesConfig.DEFAULT, null)
-        if (!Files.exists(file)) return LoadedFindInFiles(FindInFilesConfig.DEFAULT, null)
-        return try {
-            LoadedFindInFiles(FindInFilesConfig.parse(text().orEmpty()), null)
-        } catch (e: AgentConfigurationException) {
-            LoadedFindInFiles(FindInFilesConfig.DEFAULT, "${AgentConfiguration.FILE_NAME} is ${e.message}")
-        } catch (e: Exception) {
-            LoadedFindInFiles(
-                FindInFilesConfig.DEFAULT,
-                "${AgentConfiguration.FILE_NAME} could not be read: ${e.message}",
-            )
-        }
-    }
+    override fun findInFiles(): LoadedFindInFiles =
+        LoadedFindInFiles(WorkspaceConfigurationMerger.toSections(workspaceState()).findInFiles, null)
 
-    override fun agents(): LoadedAgents {
-        val file = path ?: return LoadedAgents(AgentRosterConfig.EMPTY, null)
-        if (!Files.exists(file)) return LoadedAgents(AgentRosterConfig.EMPTY, null)
-        return try {
-            LoadedAgents(AgentRosterConfig.parse(text().orEmpty()), null)
-        } catch (e: AgentConfigurationException) {
-            LoadedAgents(AgentRosterConfig.EMPTY, "${AgentConfiguration.FILE_NAME} is ${e.message}")
-        } catch (e: Exception) {
-            LoadedAgents(
-                AgentRosterConfig.EMPTY,
-                "${AgentConfiguration.FILE_NAME} could not be read: ${e.message}",
-            )
-        }
-    }
+    override fun agents(): LoadedAgents =
+        LoadedAgents(WorkspaceConfigurationMerger.toSections(workspaceState()).agents, null)
 
-    override fun summarizer(): LoadedSummarizer {
-        val file = path ?: return LoadedSummarizer(SummarizerConfig.DEFAULT, null)
-        if (!Files.exists(file)) return LoadedSummarizer(SummarizerConfig.DEFAULT, null)
-        return try {
-            LoadedSummarizer(SummarizerConfig.parse(text().orEmpty()), null)
-        } catch (e: AgentConfigurationException) {
-            LoadedSummarizer(SummarizerConfig.DEFAULT, "${AgentConfiguration.FILE_NAME} is ${e.message}")
-        } catch (e: Exception) {
-            LoadedSummarizer(
-                SummarizerConfig.DEFAULT,
-                "${AgentConfiguration.FILE_NAME} could not be read: ${e.message}",
-            )
-        }
-    }
+    override fun summarizer(): LoadedSummarizer =
+        LoadedSummarizer(WorkspaceConfigurationMerger.toSections(workspaceState()).summarizer, null)
 
-    override fun conversationDefaults(): LoadedConversationDefaults {
-        val file = path ?: return LoadedConversationDefaults(ConversationDefaultsConfig.DEFAULT, null)
-        if (!Files.exists(file)) return LoadedConversationDefaults(ConversationDefaultsConfig.DEFAULT, null)
-        return try {
-            LoadedConversationDefaults(ConversationDefaultsConfig.parse(text().orEmpty()), null)
-        } catch (e: AgentConfigurationException) {
-            LoadedConversationDefaults(
-                ConversationDefaultsConfig.DEFAULT,
-                "${AgentConfiguration.FILE_NAME} is ${e.message}",
-            )
-        } catch (e: Exception) {
-            LoadedConversationDefaults(
-                ConversationDefaultsConfig.DEFAULT,
-                "${AgentConfiguration.FILE_NAME} could not be read: ${e.message}",
-            )
-        }
-    }
+    override fun conversationDefaults(): LoadedConversationDefaults =
+        LoadedConversationDefaults(WorkspaceConfigurationMerger.toSections(workspaceState()).conversationDefaults, null)
 
     override fun resolve(
         configurationName: String,

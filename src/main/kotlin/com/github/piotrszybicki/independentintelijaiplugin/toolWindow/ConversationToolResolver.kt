@@ -40,7 +40,7 @@ internal class ConversationToolResolver(
         Source(
             builtInTools = builtInTools,
             conversationDefaults = { AgentConfigurations.getInstance(project).conversationDefaults().defaults },
-            enabledBuiltInDefaults = { ToolCatalog.enabledIn(builtInTools) },
+            enabledBuiltInDefaults = { ToolCatalog.enabledIn(project, builtInTools) },
             allMcpTools = { mcp.allTools() },
             enabledMcpTools = { configured -> mcp.enabledTools(configured ?: mcp.configuredDefaultTools()) },
             wrapTools = { tools -> ChangeTrackingTool.wrapAll(tools, changeSession) },

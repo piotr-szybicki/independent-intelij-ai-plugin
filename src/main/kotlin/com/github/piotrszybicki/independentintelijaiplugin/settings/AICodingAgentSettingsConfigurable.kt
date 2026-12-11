@@ -43,11 +43,21 @@ class AICodingAgentSettingsConfigurable : Configurable {
     override fun createComponent(): JComponent =
         panel {
             row {
+                button("Open Workspace Configuration…") { openWorkspaceConfiguration() }.component.name =
+                    "settings.openWorkspaceConfigButton"
                 button("Add MCP Server") { addMcpServer() }
                 button("Reload Configuration") { reloadConfiguration() }.component.name =
                     "settings.reloadConfigurationButton"
                 button("Test MySQL Connection") { testUsageDatabase() }.component.name =
                     "settings.testMySqlButton"
+            }
+            row {
+                comment(
+                    "Authentication and connection endpoints live in the shared JSON file " +
+                        "(\$${AgentConfiguration.PATH_ENV_VAR}). Workspace preferences (sub-agents, tools, " +
+                        "skills, summarizer, provider tuning, and logging) are stored per project in " +
+                        "Workspace Configuration.",
+                )
             }
             row { cell(configurationStatus).align(AlignX.FILL) }
             row { scrollCell(configurationText).align(AlignX.FILL) }
@@ -61,6 +71,16 @@ class AICodingAgentSettingsConfigurable : Configurable {
     override fun apply() = Unit
 
     override fun reset() = reloadConfiguration()
+
+    private fun openWorkspaceConfiguration() {
+        val project =
+            project() ?: run {
+                Messages.showInfoMessage("Open a project to configure workspace preferences.", "AICodingAgent")
+                return
+            }
+        WorkspaceConfigurationDialog(project).show()
+        reloadConfiguration()
+    }
 
     private fun reloadConfiguration() {
         val project = project()
