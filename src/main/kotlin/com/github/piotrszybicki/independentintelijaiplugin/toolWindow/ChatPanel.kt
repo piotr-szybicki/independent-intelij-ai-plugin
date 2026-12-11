@@ -12,7 +12,9 @@ import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ShellSt
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ToolExecutionContext
 import com.github.piotrszybicki.independentintelijaiplugin.changes.ChangeSessionService
 import com.github.piotrszybicki.independentintelijaiplugin.history.ChatHistoryService
+import com.github.piotrszybicki.independentintelijaiplugin.history.ChatTitleSummarizer
 import com.github.piotrszybicki.independentintelijaiplugin.history.StoredChat
+import com.github.piotrszybicki.independentintelijaiplugin.history.StoredRow
 import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpService
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfigurations
 import com.github.piotrszybicki.independentintelijaiplugin.settings.ConversationTools
@@ -31,6 +33,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import java.awt.BorderLayout
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JComponent
 import javax.swing.JPanel
@@ -48,6 +51,8 @@ internal class ChatPanel(
     private val runActionTool = builtInTools.filterIsInstance<RunActionTool>().firstOrNull()
     private val attachLibrarySourcesTool = builtInTools.filterIsInstance<AttachLibrarySourcesTool>().firstOrNull()
     private val summarizeTool = builtInTools.filterIsInstance<SummarizeTool>().firstOrNull()
+    private val titleSummarizer by lazy { ChatTitleSummarizer(project, summarizeTool ?: SummarizeTool(project)) }
+    private val autoTitleAttempted = ConcurrentHashMap.newKeySet<String>()
     private val askTool = builtInTools.filterIsInstance<AskTool>().firstOrNull()
     private val restoreStarted = AtomicBoolean(false)
 
@@ -245,6 +250,18 @@ internal class ChatPanel(
 
     val canDeleteCurrentChat: Boolean
         get() = !turnCoordinator.isBusy
+
+    val currentConfigurationName: String
+        get() = providerBar.configurationName
+
+    fun onTitleSummarized(
+        chatId: String,
+        title: String,
+    ) {
+        if (session.id == chatId) {
+            session.summarizedTitle = title
+        }
+    }
 
     init {
         shellTool?.bindApprovalBroker(turnCoordinator.approvalBroker)
@@ -562,7 +579,13 @@ internal class ChatPanel(
         composer.draftText = checkpoint.promptDraft ?: checkpoint.text
         composer.focusInput()
         composer.footer.statusText = "Restored conversation to this prompt. Edit it and send it again."
-        if (ledger.isEmpty) chatHistory.delete(session.id) else saveCurrentChat(active = true)
+        if (ledger.isEmpty) {
+            session.summarizedTitle = null
+            autoTitleAttempted.remove(session.id)
+            chatHistory.delete(session.id)
+        } else {
+            saveCurrentChat(active = true)
+        }
     }
 
     private fun openAgentFile(path: Path? = session.agentSession?.specPath?.let(Path::of)) {
@@ -588,13 +611,38 @@ internal class ChatPanel(
     ) {
         val chat = runCatching { snapshotCurrentSession() }.getOrNull()
         val leaving = session.id
+        val fallbackConfig = providerBar.configurationName
         val write =
             Runnable {
                 when {
-                    chat != null -> chatHistory.save(chat, active)
+                    chat != null -> {
+                        chatHistory.save(chat, active)
+                        if (background) maybeSummarizeTitle(chat, fallbackConfig)
+                    }
                     !active && chatHistory.activeId() == leaving -> chatHistory.setActiveId(null)
                 }
             }
         if (background) ApplicationManager.getApplication().executeOnPooledThread(write) else write.run()
+    }
+
+    private fun maybeSummarizeTitle(
+        chat: StoredChat,
+        fallbackConfiguration: String,
+    ) {
+        if (chat.titleSummarized) return
+        val hasUser = chat.transcript.any { it.kind == StoredRow.USER && it.text.isNotBlank() }
+        val hasAssistant = chat.transcript.any { it.kind == StoredRow.ASSISTANT && it.text.isNotBlank() }
+        if (!hasUser || !hasAssistant) return
+        if (!autoTitleAttempted.add(chat.id)) return
+
+        titleSummarizer
+            .summarize(chat, fallbackConfiguration)
+            .onSuccess { summarized ->
+                if (chatHistory.updateTitle(chat.id, summarized, summarized = true)) {
+                    ApplicationManager.getApplication().invokeLater({
+                        onTitleSummarized(chat.id, summarized)
+                    }, project.disposed)
+                }
+            }
     }
 }

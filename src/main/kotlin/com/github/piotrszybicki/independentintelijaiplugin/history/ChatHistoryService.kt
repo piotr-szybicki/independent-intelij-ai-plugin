@@ -11,6 +11,7 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 
 @Service(Service.Level.PROJECT)
 class ChatHistoryService(
@@ -20,6 +21,19 @@ class ChatHistoryService(
     private val log = Logger.getInstance(ChatHistoryService::class.java)
     private val gson = Gson()
     private val lock = Any()
+    private val listeners = CopyOnWriteArrayList<() -> Unit>()
+
+    fun addChangeListener(listener: () -> Unit) {
+        listeners += listener
+    }
+
+    fun removeChangeListener(listener: () -> Unit) {
+        listeners -= listener
+    }
+
+    private fun notifyChanged() {
+        listeners.forEach { listener -> runCatching { listener() } }
+    }
 
     private val directory: Path =
         Paths.get(PathManager.getSystemPath(), "aiCodingAgentChat", "chats", project.locationHash)
@@ -74,6 +88,35 @@ class ChatHistoryService(
                 writeIndex(index)
             }.onFailure { log.warn("Could not save chat ${chat.id}: ${it.message}") }
         }
+        notifyChanged()
+    }
+
+    fun updateTitle(
+        chatId: String,
+        title: String,
+        summarized: Boolean = true,
+    ): Boolean {
+        val cleaned = title.trim()
+        if (cleaned.isEmpty()) return false
+        val updated =
+            synchronized(lock) {
+                val chat = load(chatId) ?: return false
+                val renamed = chat.copy(title = cleaned, titleSummarized = summarized)
+                runCatching {
+                    Files.createDirectories(directory)
+                    writeAtomically(fileFor(chatId), gson.toJson(renamed))
+
+                    val index = readIndex()
+                    index.chats.removeAll { it.id == chatId }
+                    index.chats.add(renamed.toSummary())
+                    index.chats.sortByDescending { it.updatedAt }
+                    writeIndex(index)
+                    true
+                }.onFailure { log.warn("Could not update title for chat $chatId: ${it.message}") }
+                    .getOrDefault(false)
+            }
+        if (updated) notifyChanged()
+        return updated
     }
 
     override fun addReturn(
@@ -100,6 +143,7 @@ class ChatHistoryService(
                 writeIndex(index)
             }.onFailure { log.warn("Could not delete chat $id: ${it.message}") }
         }
+        notifyChanged()
     }
 
     override fun deleteAll() {
@@ -109,6 +153,7 @@ class ChatHistoryService(
                 writeIndex(Index(null, mutableListOf()))
             }.onFailure { log.warn("Could not delete the chat history: ${it.message}") }
         }
+        notifyChanged()
     }
 
     private fun fileFor(id: String): Path = directory.resolve("$id.json")
@@ -168,12 +213,12 @@ class ChatHistoryService(
     companion object {
         private const val INDEX_ID = "index"
         private const val INDEX_FILE = "$INDEX_ID.json"
-        private const val INDEX_VERSION = 2
+        private const val INDEX_VERSION = 3
 
         private const val MAX_CHATS = 50
 
         private const val UNTITLED = "New chat"
-        private const val MAX_TITLE_LENGTH = 60
+        internal const val MAX_TITLE_LENGTH = 60
 
         fun getInstance(project: Project): ChatHistoryService = project.getService(ChatHistoryService::class.java)
 

@@ -200,6 +200,26 @@ class SummarizeTool(
         return loaded.summarizer
     }
 
+    fun summarizeText(
+        systemPrompt: String,
+        request: String,
+        conversationId: String = this.conversationId,
+        chatConfiguration: String = this.chatConfiguration,
+        maxTokens: Int? = null,
+        includeConfiguredPrompt: Boolean = false,
+    ): String {
+        val settings = settings()
+        return sendSummaryRequest(
+            settings = settings,
+            systemPrompt = systemPrompt,
+            request = request,
+            conversationId = conversationId,
+            chatConfiguration = chatConfiguration,
+            maxTokens = maxTokens ?: settings.maxTokens,
+            includeConfiguredPrompt = includeConfiguredPrompt,
+        )
+    }
+
     private fun summarize(
         settings: SummarizerConfig,
         toolName: String,
@@ -207,9 +227,6 @@ class SummarizeTool(
         focus: String,
         output: String,
     ): String {
-        val configuration = configurationFor(settings)
-        val endpoint = AICodingAgentEndpoint.from(configuration)
-
         val request =
             buildString {
                 appendLine("Tool: $toolName")
@@ -221,16 +238,46 @@ class SummarizeTool(
                 append(clipped(output))
             }
 
+        return sendSummaryRequest(
+            settings = settings,
+            systemPrompt = SYSTEM_PROMPT,
+            request = request,
+            conversationId = conversationId,
+            chatConfiguration = chatConfiguration,
+            maxTokens = settings.maxTokens,
+            includeConfiguredPrompt = true,
+        )
+    }
+
+    private fun sendSummaryRequest(
+        settings: SummarizerConfig,
+        systemPrompt: String,
+        request: String,
+        conversationId: String,
+        chatConfiguration: String,
+        maxTokens: Int,
+        includeConfiguredPrompt: Boolean,
+    ): String {
+        val configuration = configurationFor(settings, chatConfiguration)
+        val endpoint = AICodingAgentEndpoint.from(configuration)
+        if (endpoint.token.isBlank()) {
+            error("No API key configured for summarizer (${settings.describe()})")
+        }
+
         val system =
-            listOf(SYSTEM_PROMPT, settings.prompt)
-                .filter { it.isNotBlank() }
-                .joinToString("\n\n")
+            if (includeConfiguredPrompt) {
+                listOf(systemPrompt, settings.prompt)
+                    .filter { it.isNotBlank() }
+                    .joinToString("\n\n")
+            } else {
+                systemPrompt
+            }
 
         val turn =
             AICodingAgentClient.sendMessage(
                 endpoint = endpoint,
                 model = configuration.model,
-                maxTokens = settings.maxTokens,
+                maxTokens = maxTokens,
                 messages = listOf(ChatMessage.text("user", request)),
                 system = system,
                 reasoning = reasoningFor(settings, configuration),
@@ -257,7 +304,10 @@ class SummarizeTool(
             ReasoningOptions(configuration.effort, settings.thinking)
         }
 
-    private fun configurationFor(settings: SummarizerConfig): AgentConfiguration {
+    private fun configurationFor(
+        settings: SummarizerConfig,
+        chatConfiguration: String = this.chatConfiguration,
+    ): AgentConfiguration {
         val configurations = AgentConfigurations.getInstance(project)
         val named = settings.configurationName
         val base =

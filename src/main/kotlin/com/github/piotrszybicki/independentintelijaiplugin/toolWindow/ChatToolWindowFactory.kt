@@ -78,8 +78,11 @@ class ChatToolWindowFactory : ToolWindowFactory {
                     toolWindow.contentManager.setSelectedContent(content)
                 },
                 onCurrentDeleted = { chatPanel.historyDeleted() },
+                fallbackConfiguration = { chatPanel.currentConfigurationName },
+                onTitleSummarized = { id, title -> chatPanel.onTitleSummarized(id, title) },
             )
         val historyContent = ContentFactory.getInstance().createContent(historyPanel.component, "History", false)
+        Disposer.register(historyContent, historyPanel)
         toolWindow.contentManager.addContent(historyContent)
         historyPanel.component.addHierarchyListener { event ->
             if (event.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() != 0L &&

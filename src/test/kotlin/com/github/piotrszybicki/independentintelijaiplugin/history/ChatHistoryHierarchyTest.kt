@@ -67,6 +67,30 @@ class ChatHistoryHierarchyTest {
 
         assertEquals(listOf("orphan"), entries.map { it.chat.id })
         assertEquals(listOf(0), entries.map { it.depth })
+        assertEquals(listOf(true), entries.map { it.isSubConversation })
+    }
+
+    @Test
+    fun `computes tree connector metadata and child counts for nested sub-conversations`() {
+        val chats =
+            listOf(
+                summary("parent", updatedAt = 10),
+                summary("first-child", updatedAt = 40, parentChatId = "parent"),
+                summary("grandchild", updatedAt = 35, parentChatId = "first-child"),
+                summary("second-child", updatedAt = 20, parentChatId = "parent"),
+            )
+
+        val entries = ChatHistoryHierarchy.arrange(chats)
+
+        assertEquals(listOf("parent", "first-child", "grandchild", "second-child"), entries.map { it.chat.id })
+        assertEquals(listOf(0, 1, 2, 1), entries.map { it.depth })
+        assertEquals(listOf(2, 1, 0, 0), entries.map { it.directChildCount })
+        assertEquals(listOf(true, false, true, true), entries.map { it.isLastChild })
+        assertEquals(
+            listOf(emptyList(), emptyList(), listOf(true), emptyList()),
+            entries.map { it.ancestorContinues },
+        )
+        assertEquals(listOf(false, true, true, true), entries.map { it.isSubConversation })
     }
 
     private fun summary(

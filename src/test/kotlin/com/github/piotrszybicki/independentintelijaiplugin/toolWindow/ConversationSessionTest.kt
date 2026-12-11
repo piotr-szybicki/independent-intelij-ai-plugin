@@ -69,5 +69,32 @@ class ConversationSessionTest {
         assertEquals("parent-99", restored.effectiveParentChatId)
         assertEquals("reviewer", restored.activeAgent?.name)
         assertEquals(1, restored.messages.size)
+        assertNull(restored.summarizedTitle)
+    }
+
+    @Test
+    fun `preserves summarized title across save and restore`() {
+        val session = ConversationSession.fresh(ConversationTools.INHERIT, id = "chat-2", createdAt = 100L)
+        session.messages += ChatMessage.text("user", "Long raw prompt text that makes a poor title")
+        session.summarizedTitle = "Improve history panel layout"
+
+        val stored =
+            session.toStoredChat(
+                rows = listOf(StoredRow(StoredRow.USER, text = "Long raw prompt text that makes a poor title")),
+                configurationName = "openai",
+                modelName = "gpt-5",
+                returns = emptyList(),
+            )!!
+
+        assertEquals("Improve history panel layout", stored.title)
+        assertEquals(true, stored.titleSummarized)
+
+        val restored =
+            ConversationSession.fromStored(stored, ConversationTools.INHERIT) { agent ->
+                AgentDefinition(agent.agentName, "desc", "prompt", origin = AgentDefinition.FILE)
+            }
+
+        assertEquals("Improve history panel layout", restored.summarizedTitle)
+        assertEquals(true, restored.hasSummarizedTitle)
     }
 }
