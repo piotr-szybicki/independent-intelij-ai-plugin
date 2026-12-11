@@ -87,7 +87,11 @@ class AddMcpServerDialog(
             McpServerConfig(
                 name = serverName.text.trim(),
                 command = commandField.text.trim(),
-                args = argsField.text.trim().split(Regex("\\s+")).filter { it.isNotBlank() },
+                args =
+                    argsField.text
+                        .trim()
+                        .split(Regex("\\s+"))
+                        .filter { it.isNotBlank() },
                 env = readTableMap(envModel),
             )
         } else {
