@@ -26,7 +26,7 @@ try {
         throw 'APPDATA is not set; cannot find the JetBrains plugins directories.'
     }
 
-    foreach ($ide in @('IntelliJIdea2026.2', 'PyCharm2026.2')) {
+    foreach ($ide in @('IntelliJIdea2026.2', 'PyCharm2026.2', 'RustRover2026.2')) {
         $plugins = Join-Path $env:APPDATA "JetBrains\$ide\plugins"
         $installedDir = Join-Path $plugins $pluginName
         if (Test-Path -LiteralPath $installedDir) {
