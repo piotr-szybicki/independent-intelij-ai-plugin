@@ -26,7 +26,6 @@ internal class ConversationSession private constructor(
     val contextMeter = ContextMeter()
     val promptHistory = PromptHistory()
     val approvalState = ChatApprovalState()
-    var raisedMaxTokens: Int = 0
     private val invokedSkillList = mutableListOf<SkillDefinition>()
 
     val pendingInvokedSkills: List<SkillDefinition>

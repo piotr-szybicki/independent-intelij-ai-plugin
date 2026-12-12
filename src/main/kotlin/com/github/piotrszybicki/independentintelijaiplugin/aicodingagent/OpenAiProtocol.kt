@@ -10,7 +10,7 @@ import com.google.gson.JsonPrimitive
 internal object OpenAiProtocol {
     fun chatCompletionsRequest(
         model: String,
-        maxTokens: Int,
+        maxTokens: Int? = null,
         system: String?,
         messages: List<ChatMessage>,
         tools: List<ToolDefinition>,
@@ -18,7 +18,7 @@ internal object OpenAiProtocol {
     ): JsonObject =
         JsonObject().apply {
             addProperty("model", model)
-            addProperty("max_completion_tokens", maxTokens)
+            maxTokens?.let { addProperty("max_completion_tokens", it) }
             addCacheKey(cacheKey)
 
             val out = JsonArray()
@@ -152,7 +152,7 @@ internal object OpenAiProtocol {
 
     fun responsesRequest(
         model: String,
-        maxTokens: Int,
+        maxTokens: Int? = null,
         system: String?,
         messages: List<ChatMessage>,
         tools: List<ToolDefinition>,
@@ -160,7 +160,7 @@ internal object OpenAiProtocol {
     ): JsonObject =
         JsonObject().apply {
             addProperty("model", model)
-            addProperty("max_output_tokens", maxTokens)
+            maxTokens?.let { addProperty("max_output_tokens", it) }
             addCacheKey(cacheKey)
             if (!system.isNullOrEmpty()) addProperty("instructions", system)
             addProperty("store", false)

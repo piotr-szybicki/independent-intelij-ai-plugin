@@ -30,7 +30,6 @@ internal class ProvidersConfigTab(
     private class Draft(
         var thinking: ThinkingMode,
         var effort: Effort,
-        var maxTokens: String,
         var contextWindow: String,
         var timeoutSeconds: String,
     )
@@ -65,7 +64,6 @@ internal class ProvidersConfigTab(
     private val modelsLabel = JBLabel()
     private val thinkingCombo = ComboBox(DefaultComboBoxModel(ThinkingMode.entries.toTypedArray()))
     private val effortCombo = ComboBox(DefaultComboBoxModel(Effort.entries.toTypedArray()))
-    private val maxTokensField = JBTextField(12)
     private val contextWindowField = JBTextField(12)
     private val timeoutField = JBTextField(12)
 
@@ -83,10 +81,6 @@ internal class ProvidersConfigTab(
     override fun validate(): ValidationInfo? {
         commitCurrentSelection()
         for ((name, draft) in drafts) {
-            val max = draft.maxTokens.trim().toIntOrNull()
-            if (max == null || max < 1) {
-                return ValidationInfo("Provider \"$name\": max tokens must be at least 1.", maxTokensField)
-            }
             val ctx = draft.contextWindow.trim().toIntOrNull()
             if (ctx == null || ctx < 0) {
                 return ValidationInfo("Provider \"$name\": context window must be 0 or greater.", contextWindowField)
@@ -106,17 +100,15 @@ internal class ProvidersConfigTab(
             drafts.entries
                 .mapNotNull { (name, draft) ->
                     val base = byName[name]
-                    val maxTokens = draft.maxTokens.trim().toIntOrNull() ?: return@mapNotNull null
                     val ctx = draft.contextWindow.trim().toIntOrNull() ?: return@mapNotNull null
                     val timeout = draft.timeoutSeconds.trim().toIntOrNull() ?: return@mapNotNull null
-                    if (base != null && matchesBase(draft, base, maxTokens, ctx, timeout)) {
+                    if (base != null && matchesBase(draft, base, ctx, timeout)) {
                         return@mapNotNull null
                     }
                     WorkspaceConfigurationState.ProviderPreferenceState(
                         providerName = name,
                         thinking = draft.thinking.fileName,
                         effort = draft.effort.fileName,
-                        maxTokens = maxTokens,
                         contextWindowTokens = ctx,
                         requestTimeoutSeconds = timeout,
                     )
@@ -160,7 +152,6 @@ internal class ProvidersConfigTab(
                 group("Workspace Runtime Preferences") {
                     row("Thinking mode:") { cell(thinkingCombo).align(AlignX.FILL) }
                     row("Effort:") { cell(effortCombo).align(AlignX.FILL) }
-                    row("Max output tokens:") { cell(maxTokensField) }
                     row("Context window tokens:") { cell(contextWindowField) }
                     row("Request timeout (seconds):") { cell(timeoutField) }
                     row {
@@ -184,7 +175,6 @@ internal class ProvidersConfigTab(
                     thinking =
                         pref?.thinking?.takeIf { it.isNotBlank() }?.let(ThinkingMode::parse) ?: provider.thinking,
                     effort = pref?.effort?.takeIf { it.isNotBlank() }?.let(Effort::parse) ?: provider.effort,
-                    maxTokens = (pref?.maxTokens?.takeIf { it >= 1 } ?: provider.maxTokens).toString(),
                     contextWindow =
                         (pref?.contextWindowTokens?.takeIf { it >= 0 } ?: provider.contextWindowTokens).toString(),
                     timeoutSeconds =
@@ -212,7 +202,6 @@ internal class ProvidersConfigTab(
         val draft = drafts[name] ?: return
         draft.thinking = (thinkingCombo.selectedItem as? ThinkingMode) ?: draft.thinking
         draft.effort = (effortCombo.selectedItem as? Effort) ?: draft.effort
-        draft.maxTokens = maxTokensField.text
         draft.contextWindow = contextWindowField.text
         draft.timeoutSeconds = timeoutField.text
     }
@@ -224,7 +213,6 @@ internal class ProvidersConfigTab(
             val enabled = provider != null
             thinkingCombo.isEnabled = enabled
             effortCombo.isEnabled = enabled
-            maxTokensField.isEnabled = enabled
             contextWindowField.isEnabled = enabled
             timeoutField.isEnabled = enabled
             if (provider == null) {
@@ -232,7 +220,6 @@ internal class ProvidersConfigTab(
                 protocolLabel.text = ""
                 authLabel.text = ""
                 modelsLabel.text = ""
-                maxTokensField.text = ""
                 contextWindowField.text = ""
                 timeoutField.text = ""
                 return
@@ -244,7 +231,6 @@ internal class ProvidersConfigTab(
             modelsLabel.text = provider.models.joinToString(", ")
             thinkingCombo.selectedItem = draft.thinking
             effortCombo.selectedItem = draft.effort
-            maxTokensField.text = draft.maxTokens
             contextWindowField.text = draft.contextWindow
             timeoutField.text = draft.timeoutSeconds
         } finally {
@@ -262,7 +248,6 @@ internal class ProvidersConfigTab(
         Draft(
             thinking = provider.thinking,
             effort = provider.effort,
-            maxTokens = provider.maxTokens.toString(),
             contextWindow = provider.contextWindowTokens.toString(),
             timeoutSeconds = provider.requestTimeoutSeconds.toString(),
         )
@@ -270,14 +255,12 @@ internal class ProvidersConfigTab(
     private fun matchesBase(
         draft: Draft,
         base: AgentConfiguration,
-        maxTokens: Int,
         ctx: Int,
         timeout: Int,
     ): Boolean {
         val reasoningMatches = draft.thinking == base.thinking && draft.effort == base.effort
         val limitsMatch =
-            maxTokens == base.maxTokens &&
-                ctx == base.contextWindowTokens &&
+            ctx == base.contextWindowTokens &&
                 timeout == base.requestTimeoutSeconds
         return reasoningMatches && limitsMatch
     }

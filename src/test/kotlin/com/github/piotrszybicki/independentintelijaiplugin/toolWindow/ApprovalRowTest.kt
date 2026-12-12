@@ -92,33 +92,4 @@ class ApprovalRowTest {
             assertFalse(row.requireComponent<JPanel>("approval.controls").isVisible)
             assertTrue(row.toMarkdown().contains("Expired (not run)"))
         }
-
-    @Test
-    fun `max tokens custom limit validates positive integer`() =
-        runOnEdt {
-            var decision: ApprovalDecision? = null
-            val req =
-                ApprovalRequest.MaxTokensLimit(
-                    id = "max-1",
-                    conversationId = "chat-1",
-                    currentLimit = 4096,
-                    suggestedLimit = 4096,
-                )
-            val row =
-                ApprovalRow(
-                    request = req,
-                    title = req.title,
-                    summaryHtml = ApprovalRow.formatSummaryHtml(req),
-                    onDecision = { decision = it },
-                )
-            val field = row.requireComponent<JTextField>("approval.customMaxTokens")
-            val approve = row.requireComponent<JButton>("approval.approve")
-            field.text = "0"
-            approve.doClick()
-            assertEquals(null, decision)
-
-            field.text = "8192"
-            approve.doClick()
-            assertEquals(ApprovalDecision.Approved(ApprovalScope.ONCE, customValue = 8192), decision)
-        }
 }

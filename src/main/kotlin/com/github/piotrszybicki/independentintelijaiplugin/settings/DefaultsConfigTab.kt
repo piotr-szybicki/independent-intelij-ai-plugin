@@ -29,7 +29,7 @@ internal class DefaultsConfigTab(
         JBTextField(initialState.conversationDefaults.maxToolOutputTokens.toString(), 10)
     private val checkOutputTokensBox =
         JBCheckBox(
-            "Ask for approval when tool output exceeds token limit",
+            "Highlight tool calls with a red border when output exceeds token limit",
             initialState.conversationDefaults.checkToolOutputTokens,
         )
 

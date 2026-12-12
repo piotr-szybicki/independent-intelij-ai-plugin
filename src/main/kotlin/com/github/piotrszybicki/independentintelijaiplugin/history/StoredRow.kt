@@ -15,6 +15,7 @@ data class StoredRow(
     val checkpointHistorySize: Int? = null,
     // The text the user typed, before attachments and skill instructions were prepended for the model.
     val promptDraft: String? = null,
+    val overTokenLimit: Boolean = false,
 ) {
     companion object {
         const val USER = "user"

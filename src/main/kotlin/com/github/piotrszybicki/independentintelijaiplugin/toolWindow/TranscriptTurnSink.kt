@@ -21,10 +21,6 @@ internal interface TranscriptTurnSink {
             val tooltip: String? = null,
         ) : Event
 
-        data class TurnContinuable(
-            val offered: Boolean,
-        ) : Event
-
         data class Error(
             val message: String,
         ) : Event
@@ -45,6 +41,7 @@ internal interface TranscriptTurnSink {
         summary: String,
         details: String,
         status: ChatTranscript.ToolStatus,
+        overTokenLimit: Boolean = false,
     ): ChatTranscript.RunningTool?
 
     fun finishTurn(costSnapshot: TurnCostTracker.Snapshot?)

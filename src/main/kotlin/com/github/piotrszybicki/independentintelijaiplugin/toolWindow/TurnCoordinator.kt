@@ -135,16 +135,6 @@ internal class TurnCoordinator(
             },
         )
 
-    private val withheldOutputs =
-        WithheldOutputController(
-            project = project,
-            isBusy = { isBusy },
-            messages = { currentSession().messages },
-            setTurnContinuable = { ledger.recordEvent(TranscriptTurnSink.Event.TurnContinuable(it)) },
-            showError = { ledger.recordEvent(TranscriptTurnSink.Event.Error(it)) },
-            onContinueTurn = { continueTurn() },
-        )
-
     val isBusy: Boolean
         get() = activeTurn?.let { !it.releasedBusy } == true
 
@@ -154,7 +144,6 @@ internal class TurnCoordinator(
         activeTurn = running
         callbacks.onBusyChanged(true)
         ledger.failure.clearRequestFailure()
-        withheldOutputs.settleAll()
         ledger.recordEvent(TranscriptTurnSink.Event.LiveCost(null))
 
         val configurationName = providerBar.configurationName
@@ -163,7 +152,6 @@ internal class TurnCoordinator(
                 .getInstance(project)
                 .resolve(configurationName, providerBar.modelName)
         val model = configuration.model
-        val maxTokens = maxOf(configuration.maxTokens, session.raisedMaxTokens)
         val maxIterations = WorkspaceConfigurationState.getInstance(project).state.maxIterations
         val outputDefaults = AgentConfigurations.getInstance(project).conversationDefaults().defaults
         val contextWindow = configuration.contextWindowTokens
@@ -194,7 +182,6 @@ internal class TurnCoordinator(
                     agent.run(
                         endpoint = endpoint,
                         model = model,
-                        maxTokens = maxTokens,
                         maxIterations = maxIterations,
                         contextWindowTokens = contextWindow,
                         history = session.messages,
@@ -237,11 +224,6 @@ internal class TurnCoordinator(
         callbacks.onBusyChanged(false)
     }
 
-    fun continueTurn() {
-        if (isBusy) return
-        startTurn(currentSession().messages.size)
-    }
-
     fun resetTransientState(cancelActive: Boolean = false) {
         if (cancelActive) {
             val running = activeTurn
@@ -255,7 +237,6 @@ internal class TurnCoordinator(
             }
         }
         onPendingApprovalsChanged(0, null)
-        withheldOutputs.clear()
         ledger.recordEvent(TranscriptTurnSink.Event.LiveCost(null))
     }
 
@@ -422,6 +403,7 @@ internal class TurnCoordinator(
                 input: JsonObject,
                 result: String,
                 outcome: AICodingAgent.ToolOutcome,
+                overTokenLimit: Boolean,
             ) {
                 onEdtIfCurrent(running) {
                     ledger.status.setCancellable(true)
@@ -430,55 +412,16 @@ internal class TurnCoordinator(
                             AICodingAgent.ToolOutcome.OK -> ChatTranscript.ToolStatus.DONE
                             AICodingAgent.ToolOutcome.FAILED -> ChatTranscript.ToolStatus.FAILED
                             AICodingAgent.ToolOutcome.CANCELLED -> ChatTranscript.ToolStatus.CANCELLED
-                            AICodingAgent.ToolOutcome.TOO_LARGE -> ChatTranscript.ToolStatus.FAILED
                         }
-                    val card =
-                        ledger.completeToolCall(
-                            requestId = call.requestId,
-                            name = name,
-                            summary = ToolSummary.summarize(input),
-                            details = ToolSummary.details(input, result),
-                            status = status,
-                        )
-                    if (outcome == AICodingAgent.ToolOutcome.TOO_LARGE && card != null) {
-                        withheldOutputs.track(call.toolUseId, card)
-                    }
-                }
-            }
-
-            override fun onMaxTokens(
-                limit: Int,
-                suggested: Int,
-            ): Int? {
-                if (running.cancelled.get()) return null
-                val decision =
-                    approvalBroker.requestApproval(
-                        ApprovalRequest.MaxTokensLimit(
-                            id = UUID.randomUUID().toString(),
-                            conversationId = running.chatId,
-                            currentLimit = limit,
-                            suggestedLimit = suggested,
-                        ),
+                    ledger.completeToolCall(
+                        requestId = call.requestId,
+                        name = name,
+                        summary = ToolSummary.summarize(input),
+                        details = ToolSummary.details(input, result),
+                        status = status,
+                        overTokenLimit = overTokenLimit,
                     )
-                val next =
-                    when (decision) {
-                        is ApprovalDecision.Approved ->
-                            decision.customValue ?: if (suggested > limit) suggested else limit
-                        is ApprovalDecision.Denied,
-                        ApprovalDecision.Cancelled,
-                        -> null
-                    }
-                onEdtIfCurrent(running) {
-                    if (next != null) running.session.raisedMaxTokens = next
-                    val message =
-                        when {
-                            next == null -> "Response hit the max_tokens limit and is incomplete."
-                            next != limit -> "Response hit the $limit-token limit — continuing at $next."
-                            else -> "Response hit the max_tokens limit — continuing."
-                        }
-                    ledger.recordEvent(TranscriptTurnSink.Event.Error(message))
                 }
-                return next
             }
 
             override fun onMaxIterations(used: Int): Boolean {
@@ -502,18 +445,6 @@ internal class TurnCoordinator(
                     ledger.recordEvent(TranscriptTurnSink.Event.Error(message))
                 }
                 return extend
-            }
-
-            override fun onToolOutputTooLarge(
-                name: String,
-                toolUseId: String,
-                output: String,
-                tokens: Int,
-                limit: Int,
-            ) {
-                onEdtIfCurrent(running) {
-                    withheldOutputs.offerApproval(name, toolUseId, output, tokens, limit)
-                }
             }
         }
 

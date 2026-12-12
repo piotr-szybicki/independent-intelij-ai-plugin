@@ -62,14 +62,4 @@ sealed interface ApprovalRequest {
         override val title: String = "Tool-Call Limit Reached"
         override val toolName: String = "tool_call_limit"
     }
-
-    data class MaxTokensLimit(
-        override val id: String,
-        override val conversationId: String,
-        val currentLimit: Int,
-        val suggestedLimit: Int,
-    ) : ApprovalRequest {
-        override val title: String = "Response Cut Off"
-        override val toolName: String = "max_tokens"
-    }
 }

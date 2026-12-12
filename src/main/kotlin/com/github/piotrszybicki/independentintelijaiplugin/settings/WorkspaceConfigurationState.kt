@@ -16,7 +16,6 @@ class WorkspaceConfigurationState : PersistentStateComponent<WorkspaceConfigurat
         var providerName: String = "",
         var thinking: String = "",
         var effort: String = "",
-        var maxTokens: Int = UNSET_INT,
         var contextWindowTokens: Int = UNSET_INT,
         var requestTimeoutSeconds: Int = UNSET_INT,
     )

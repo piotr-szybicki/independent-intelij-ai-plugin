@@ -27,7 +27,6 @@ internal class ApprovalRow(
 ) : ChatRow(BorderLayout()) {
     private val body = HtmlTextPane()
     private val denyMessageField = JTextField().apply { name = "approval.denyMessage" }
-    private val customLimitField = JTextField().apply { name = "approval.customMaxTokens" }
     private val controls =
         JPanel(VerticalLayout(JBUI.scale(6), VerticalLayout.FILL)).apply {
             name = "approval.controls"
@@ -90,18 +89,6 @@ internal class ApprovalRow(
     }
 
     private fun buildControls(request: ApprovalRequest) {
-        if (request is ApprovalRequest.MaxTokensLimit && request.suggestedLimit <= request.currentLimit) {
-            customLimitField.text = request.currentLimit.toString()
-            customLimitField.getAccessibleContext().accessibleName = "New max tokens limit"
-            val limitRow =
-                JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
-                    isOpaque = false
-                    add(JBLabel("New max tokens:"), BorderLayout.WEST)
-                    add(customLimitField, BorderLayout.CENTER)
-                }
-            controls.add(limitRow)
-        }
-
         val buttons = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply { isOpaque = false }
 
         val denyButton =
@@ -120,7 +107,7 @@ internal class ApprovalRow(
                 name = "approval.approve"
                 mnemonic = KeyEvent.VK_R
                 getAccessibleContext().accessibleName = approveText
-                addActionListener { submitPrimaryApproval(request) }
+                addActionListener { submit(ApprovalDecision.Approved(ApprovalScope.ONCE)) }
             }
         buttons.add(approveButton)
 
@@ -185,23 +172,6 @@ internal class ApprovalRow(
         }
     }
 
-    private fun submitPrimaryApproval(request: ApprovalRequest) {
-        if (request is ApprovalRequest.MaxTokensLimit && request.suggestedLimit <= request.currentLimit) {
-            val parsed =
-                customLimitField.text
-                    .trim()
-                    .toIntOrNull()
-                    ?.takeIf { it > 0 }
-            if (parsed == null) {
-                customLimitField.requestFocusInWindow()
-                return
-            }
-            submit(ApprovalDecision.Approved(ApprovalScope.ONCE, customValue = parsed))
-            return
-        }
-        submit(ApprovalDecision.Approved(ApprovalScope.ONCE))
-    }
-
     private fun submitDenyWithMessage() {
         val message = denyMessageField.text.trim()
         if (message.isNotEmpty()) {
@@ -238,8 +208,7 @@ internal class ApprovalRow(
             when (decision) {
                 is ApprovalDecision.Approved ->
                     when (decision.scope) {
-                        ApprovalScope.ONCE ->
-                            decision.customValue?.let { "Approved (limit: $it)" } ?: "Approved"
+                        ApprovalScope.ONCE -> "Approved"
                         ApprovalScope.ALWAYS_THIS_TOOL -> "Approved (Always this tool)"
                         ApprovalScope.ALWAYS_CATEGORY_IN_CHAT -> "Approved (Always for this chat)"
                     }
@@ -317,20 +286,6 @@ internal class ApprovalRow(
                         append("Keep going to continue from here, or stop to end the turn.")
                         append("</div>")
                     }
-                is ApprovalRequest.MaxTokensLimit ->
-                    buildString {
-                        if (request.suggestedLimit > request.currentLimit) {
-                            append(
-                                "<div>The reply was cut off at the <b>${request.currentLimit}</b>-token " +
-                                    "output limit. Continue at <b>${request.suggestedLimit}</b> tokens?</div>",
-                            )
-                        } else {
-                            append(
-                                "<div>The reply was cut off at the <b>${request.currentLimit}</b>-token " +
-                                    "output limit. Enter a new limit to continue, or stop here.</div>",
-                            )
-                        }
-                    }
             }
         }
 
@@ -338,15 +293,12 @@ internal class ApprovalRow(
             when (request) {
                 is ApprovalRequest.LibrarySources -> "Download"
                 is ApprovalRequest.ToolCallLimit -> "Keep Going"
-                is ApprovalRequest.MaxTokensLimit -> "Continue"
                 else -> "Run"
             }
 
         private fun denyLabel(request: ApprovalRequest): String =
             when (request) {
-                is ApprovalRequest.ToolCallLimit,
-                is ApprovalRequest.MaxTokensLimit,
-                -> "Stop Here"
+                is ApprovalRequest.ToolCallLimit -> "Stop Here"
                 else -> "Deny"
             }
 
