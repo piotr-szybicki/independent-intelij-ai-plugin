@@ -4,6 +4,7 @@ import com.github.piotrszybicki.independentintelijaiplugin.agents.AgentMcpSelect
 import com.github.piotrszybicki.independentintelijaiplugin.agents.AgentToolPolicy
 import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpService
 import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpTool
+import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillCatalog
 import com.github.piotrszybicki.independentintelijaiplugin.tools.ToolCatalog
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
@@ -48,7 +49,7 @@ internal class SubAgentsConfigTab(
         var tools: MutableList<String> = mutableListOf(),
         var overrideMcpTools: Boolean = false,
         var mcpTools: MutableList<String> = mutableListOf(),
-        var skills: String = "",
+        var skills: MutableList<String> = mutableListOf(),
         var configurationName: String = "",
         var model: String = "",
     )
@@ -92,7 +93,9 @@ internal class SubAgentsConfigTab(
     private val mcpToolsSummaryLabel = JBLabel()
     private val chooseMcpToolsButton = JButton("Choose MCP Tools…")
     private val clearMcpToolsButton = JButton("None")
-    private val skillsField = JBTextField(32)
+    private val skillsSummaryLabel = JBLabel()
+    private val chooseSkillsButton = JButton("Choose Skills…")
+    private val clearSkillsButton = JButton("None")
     private val promptArea = JBTextArea(8, 36).apply { lineWrap = true }
 
     override val component: JComponent = buildUi()
@@ -108,7 +111,7 @@ internal class SubAgentsConfigTab(
                     tools = entry.tools.toMutableList(),
                     overrideMcpTools = entry.overrideMcpTools,
                     mcpTools = entry.mcpTools.toMutableList(),
-                    skills = entry.skills.joinToString(", "),
+                    skills = entry.skills.toMutableList(),
                     configurationName = entry.configurationName,
                     model = entry.model,
                 ),
@@ -153,7 +156,7 @@ internal class SubAgentsConfigTab(
                     tools = cleanList(draft.tools),
                     overrideMcpTools = draft.overrideMcpTools,
                     mcpTools = cleanList(draft.mcpTools),
-                    skills = splitCsv(draft.skills),
+                    skills = cleanList(draft.skills),
                     configurationName = draft.configurationName.trim(),
                     model = draft.model.trim(),
                 ),
@@ -201,7 +204,11 @@ internal class SubAgentsConfigTab(
                         cell(clearMcpToolsButton)
                     }
                 }
-                row("Skills (CSV):") { cell(skillsField).align(AlignX.FILL) }
+                row("Skills:") {
+                    cell(skillsSummaryLabel)
+                    cell(chooseSkillsButton)
+                    cell(clearSkillsButton)
+                }
                 row("System prompt:") { scrollCell(promptArea).align(AlignX.FILL) }
             }.apply { border = JBUI.Borders.empty(4, 12) }
 
@@ -236,6 +243,29 @@ internal class SubAgentsConfigTab(
             overrideMcpBox.isSelected = true
             refreshToolSummaries(draft)
         }
+        chooseSkillsButton.addActionListener { chooseSkills() }
+        clearSkillsButton.addActionListener {
+            val draft = activeDraft ?: return@addActionListener
+            draft.skills = mutableListOf()
+            refreshToolSummaries(draft)
+        }
+    }
+
+    private fun chooseSkills() {
+        val draft = activeDraft ?: return
+        val discovered = runCatching { SkillCatalog.scan(project).skills }.getOrDefault(emptyList())
+        if (discovered.isEmpty()) {
+            Messages.showInfoMessage(
+                project,
+                "No skills were found in this workspace's configured skill paths.",
+                "Select Skills",
+            )
+            return
+        }
+        val dialog = SkillSelectionDialog(project, discovered, draft.skills.toSet(), emptyMeansAll = false)
+        if (!dialog.showAndGet()) return
+        draft.skills = dialog.selectedSkills.sorted().toMutableList()
+        refreshToolSummaries(draft)
     }
 
     private fun chooseBuiltInTools() {
@@ -334,7 +364,7 @@ internal class SubAgentsConfigTab(
                 tools = selected.tools.toMutableList(),
                 overrideMcpTools = selected.overrideMcpTools,
                 mcpTools = selected.mcpTools.toMutableList(),
-                skills = selected.skills,
+                skills = selected.skills.toMutableList(),
                 configurationName = selected.configurationName,
                 model = selected.model,
             )
@@ -363,7 +393,6 @@ internal class SubAgentsConfigTab(
         draft.configurationName = if (selectedProvider == ACTIVE_PROVIDER_OPTION) "" else selectedProvider.orEmpty()
         draft.model = modelField.text
         draft.overrideMcpTools = overrideMcpBox.isSelected
-        draft.skills = skillsField.text
         draft.prompt = promptArea.text
         agentList.repaint()
     }
@@ -380,7 +409,8 @@ internal class SubAgentsConfigTab(
             chooseToolsButton.isEnabled = enabled
             inheritToolsButton.isEnabled = enabled
             overrideMcpBox.isEnabled = enabled
-            skillsField.isEnabled = enabled
+            chooseSkillsButton.isEnabled = enabled
+            clearSkillsButton.isEnabled = enabled
             promptArea.isEnabled = enabled
             if (draft == null) {
                 nameField.text = ""
@@ -392,7 +422,7 @@ internal class SubAgentsConfigTab(
                 mcpToolsSummaryLabel.text = ""
                 chooseMcpToolsButton.isEnabled = false
                 clearMcpToolsButton.isEnabled = false
-                skillsField.text = ""
+                skillsSummaryLabel.text = ""
                 promptArea.text = ""
                 return
             }
@@ -404,7 +434,6 @@ internal class SubAgentsConfigTab(
             modelField.text = draft.model
             overrideMcpBox.isSelected = draft.overrideMcpTools
             refreshToolSummaries(draft)
-            skillsField.text = draft.skills
             promptArea.text = draft.prompt
         } finally {
             updating = false
@@ -438,6 +467,17 @@ internal class SubAgentsConfigTab(
             }
         mcpToolsSummaryLabel.toolTipText =
             if (!mcpEnabled) "Inherits workspace MCP defaults" else draft.mcpTools.joinToString(", ").ifBlank { "None" }
+
+        skillsSummaryLabel.text =
+            if (draft.skills.isEmpty()) {
+                "None"
+            } else {
+                val preview = draft.skills.take(3).joinToString(", ")
+                val suffix = if (draft.skills.size > 3) " +${draft.skills.size - 3} more" else ""
+                "${draft.skills.size} selected ($preview$suffix)"
+            }
+        skillsSummaryLabel.toolTipText = draft.skills.joinToString(", ").ifBlank { "No skills pre-enabled" }
+        clearSkillsButton.isEnabled = draft.skills.isNotEmpty()
     }
 
     private fun refillProviderCombo() {
@@ -459,8 +499,6 @@ internal class SubAgentsConfigTab(
             .filter { it.isNotBlank() }
             .distinct()
             .toMutableList()
-
-    private fun splitCsv(text: String): MutableList<String> = cleanList(text.split(','))
 
     private fun parseProviderNames(text: String): List<String> =
         runCatching { AgentConfiguration.parseAll(text).map { it.name } }.getOrDefault(emptyList())

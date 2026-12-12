@@ -1,6 +1,7 @@
 package com.github.piotrszybicki.independentintelijaiplugin.settings
 
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillCatalog
+import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillDefinition
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillRoot
 import com.github.piotrszybicki.independentintelijaiplugin.tools.ToolCatalog
 import com.intellij.openapi.project.Project
@@ -60,8 +61,8 @@ internal class DefaultsConfigTab(
             .filter { it.isNotBlank() }
             .toSet()
     private val enabledSkillsSummary = JBLabel()
-    private val defaultChatSkillsField =
-        JBTextField(initialState.conversationDefaults.skills.joinToString(", "), 32)
+    private var defaultChatSkills: Set<String> = initialState.conversationDefaults.skills.toSet()
+    private val defaultChatSkillsSummary = JBLabel()
 
     override val component: JComponent = buildUi()
 
@@ -97,7 +98,7 @@ internal class DefaultsConfigTab(
                 tools = conversationDefaultTools.sorted().toMutableList(),
                 overrideMcpTools = overrideConversationMcpBox.isSelected,
                 mcpTools = splitCsv(conversationMcpField.text),
-                skills = splitCsv(defaultChatSkillsField.text),
+                skills = defaultChatSkills.sorted().toMutableList(),
                 maxToolOutputTokens = maxOutputTokensField.text.trim().toInt(),
                 checkToolOutputTokens = checkOutputTokensBox.isSelected,
             )
@@ -136,8 +137,13 @@ internal class DefaultsConfigTab(
                         cell(enabledSkillsSummary)
                         button("Choose Skills…") { chooseEnabledSkills() }
                     }
-                    row("Default chat skills (CSV):") {
-                        cell(defaultChatSkillsField).align(AlignX.FILL)
+                    row("Default chat skills:") {
+                        cell(defaultChatSkillsSummary)
+                        button("Choose Default Skills…") { chooseDefaultChatSkills() }
+                        button("None") {
+                            defaultChatSkills = emptySet()
+                            refreshSummaries()
+                        }
                     }.rowComment("Skills switched on automatically when a new chat starts.")
                 }
             }.apply { border = JBUI.Borders.empty(8, 12) }
@@ -167,6 +173,23 @@ internal class DefaultsConfigTab(
     }
 
     private fun chooseEnabledSkills() {
+        val discovered = discoverSkills() ?: return
+        val dialog = SkillSelectionDialog(project, discovered, enabledSkills)
+        if (!dialog.showAndGet()) return
+        val chosen = dialog.selectedSkills
+        enabledSkills = if (chosen.size == discovered.size) emptySet() else chosen
+        refreshSummaries()
+    }
+
+    private fun chooseDefaultChatSkills() {
+        val discovered = discoverSkills() ?: return
+        val dialog = SkillSelectionDialog(project, discovered, defaultChatSkills, emptyMeansAll = false)
+        if (!dialog.showAndGet()) return
+        defaultChatSkills = dialog.selectedSkills
+        refreshSummaries()
+    }
+
+    private fun discoverSkills(): List<SkillDefinition>? {
         val base = project.basePath?.let(::File)
         val roots =
             (SkillRoot.parseAll(".skills", base) + SkillRoot.parseAll(skillPathsArea.text, base))
@@ -178,13 +201,9 @@ internal class DefaultsConfigTab(
                 "No skills were found in the configured skill paths.",
                 "Select Skills",
             )
-            return
+            return null
         }
-        val dialog = SkillSelectionDialog(project, discovered, enabledSkills)
-        if (!dialog.showAndGet()) return
-        val chosen = dialog.selectedSkills
-        enabledSkills = if (chosen.size == discovered.size) emptySet() else chosen
-        refreshSummaries()
+        return discovered
     }
 
     private fun refreshSummaries() {
@@ -197,6 +216,17 @@ internal class DefaultsConfigTab(
             }
         enabledSkillsSummary.text =
             if (enabledSkills.isEmpty()) "All discovered skills" else "${enabledSkills.size} selected"
+        defaultChatSkillsSummary.text =
+            if (defaultChatSkills.isEmpty()) {
+                "None"
+            } else {
+                val sorted = defaultChatSkills.sorted()
+                val preview = sorted.take(3).joinToString(", ")
+                val suffix = if (sorted.size > 3) " +${sorted.size - 3} more" else ""
+                "${sorted.size} selected ($preview$suffix)"
+            }
+        defaultChatSkillsSummary.toolTipText =
+            defaultChatSkills.sorted().joinToString(", ").ifBlank { "No skills enabled by default" }
     }
 
     private fun splitCsv(text: String): MutableList<String> =
