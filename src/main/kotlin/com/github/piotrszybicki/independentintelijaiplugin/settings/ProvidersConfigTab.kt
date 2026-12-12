@@ -148,10 +148,10 @@ internal class ProvidersConfigTab(
             }
         val right =
             panel {
-                group("Connection & Auth (from JSON)") {
+                group("Connection and Auth (from JSON)") {
                     row("Endpoint URL:") { cell(urlLabel).align(AlignX.FILL) }
                     row("Protocol:") { cell(protocolLabel) }
-                    row("Auth & Token:") { cell(authLabel).align(AlignX.FILL) }
+                    row("Auth and Token:") { cell(authLabel).align(AlignX.FILL) }
                     row("Models:") { cell(modelsLabel).align(AlignX.FILL) }
                     row {
                         button("Reload Auth JSON") { onReloadJson() }

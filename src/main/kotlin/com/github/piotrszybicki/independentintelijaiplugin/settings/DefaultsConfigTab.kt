@@ -107,12 +107,12 @@ internal class DefaultsConfigTab(
     private fun buildUi(): JComponent {
         val content =
             panel {
-                group("Turn & Output Limits") {
+                group("Turn and Output Limits") {
                     row("Max iterations per turn:") { cell(maxIterationsField) }
                     row("Max tool output tokens:") { cell(maxOutputTokensField) }
                     row { cell(checkOutputTokensBox) }
                 }
-                group("Built-in & MCP Tool Defaults") {
+                group("Built-in and MCP Tool Defaults") {
                     row("Enabled built-in tools:") {
                         cell(enabledToolsSummary)
                         button("Choose Tools…") { chooseEnabledTools() }
