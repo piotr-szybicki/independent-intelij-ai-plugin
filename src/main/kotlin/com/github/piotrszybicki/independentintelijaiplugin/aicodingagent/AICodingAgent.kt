@@ -1,8 +1,7 @@
 package com.github.piotrszybicki.independentintelijaiplugin.aicodingagent
 
-import com.github.piotrszybicki.independentintelijaiplugin.logging.ModelUsageDatabase
-import com.github.piotrszybicki.independentintelijaiplugin.logging.ToolCallRecord
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.intellij.openapi.diagnostic.Logger
 
@@ -73,49 +72,47 @@ class AICodingAgent(
         fun onCompacted(result: HistoryCompaction.Result) {}
     }
 
-    companion object {
-        const val MAX_TOKENS_CEILING = 12_000
+    private data class ModelStep(
+        val requestId: String,
+        val truncated: Boolean,
+        val droppedToolUse: Boolean,
+        val toolUseBlocks: List<JsonElement>,
+    )
 
-        private const val SUMMARY_MAX_TOKENS = 4_000
+    private data class RunSession(
+        val endpoint: AICodingAgentEndpoint,
+        val model: String,
+        val maxIterations: Int,
+        val contextWindowTokens: Int,
+        val history: MutableList<ChatMessage>,
+        val listener: Listener,
+        val isCancelled: () -> Boolean,
+        val reasoning: ReasoningOptions,
+        val conversationId: String,
+        val maxToolOutputTokens: Int,
+        val checkToolOutputTokens: Boolean,
+        val meter: ContextMeter,
+        val toolsByName: Map<String, AICodingAgentTool>,
+        val toolDefinitions: List<ToolDefinition>,
+        val system: String,
+        val overheadChars: Int,
+        var tokenCap: Int,
+    ) {
+        var budget: Int = maxIterations
+        var used: Int = 0
 
-        private const val CANCELLED_RESULT = "The user cancelled this turn before the tool finished."
+        fun reportContext() = listener.onContext(meter.estimate(history, overheadChars), contextWindowTokens)
 
-        private const val ABANDONED_RESULT = "This tool never ran: the turn ended with an error before it started."
-
-        private fun withheldResult(
-            tokens: Int,
-            limit: Int,
-        ): String =
-            "This tool ran, but its output was not sent: it came to $tokens tokens, over the " +
-                "$limit-token limit on a single tool result. The user has seen the output in the " +
-                "IDE; you have not. Ask for less of it next time -- a narrower path, a line range, " +
-                "a stricter filter -- rather than repeating the call as it was."
-
-        private const val CONTINUE_PROMPT =
-            "Your previous response was cut off because it hit the output token limit. " +
-                "Continue from exactly where you stopped -- do not repeat what you already wrote " +
-                "and do not start over."
-
-        private const val RETRY_TOOL_CALL_PROMPT =
-            "Your previous response was cut off because it hit the output token limit, part-way " +
-                "through a tool call. The call was discarded and never ran. Make it again, picking " +
-                "up from any text you had already written -- do not repeat that text."
-    }
-
-    private fun systemPrompt(agentPrompt: String): String {
-        val parts = mutableListOf(prompt())
-        runCatching { environment() }
-            .getOrDefault("")
-            .trim()
-            .takeIf { it.isNotEmpty() }
-            ?.let { parts.add(it) }
-        agentPrompt.trim().takeIf { it.isNotEmpty() }?.let { parts.add(it) }
-        runCatching { skills() }
-            .getOrDefault("")
-            .trim()
-            .takeIf { it.isNotEmpty() }
-            ?.let { parts.add(it) }
-        return parts.joinToString("\n\n")
+        fun toolContext(requestId: String): ToolBatchRunner.Context =
+            ToolBatchRunner.Context(
+                conversationId = conversationId,
+                requestId = requestId,
+                toolsByName = toolsByName,
+                listener = listener,
+                isCancelled = isCancelled,
+                maxToolOutputTokens = maxToolOutputTokens,
+                checkToolOutputTokens = checkToolOutputTokens,
+            )
     }
 
     private val log = Logger.getInstance(AICodingAgent::class.java)
@@ -137,249 +134,190 @@ class AICodingAgent(
         agentPrompt: String = "",
     ) {
         val available = tools()
-        val toolsByName = available.associateBy { it.name }
         val toolDefinitions = available.map { it.toDefinition() }
         val system = systemPrompt(agentPrompt)
-        val overheadChars = HistoryCompaction.overheadChars(system, toolDefinitions)
-
-        fun reportContext() = listener.onContext(meter.estimate(history, overheadChars), contextWindowTokens)
-
-        var budget = maxIterations
-        var used = 0
-
-        var tokenCap = maxTokens
+        val session =
+            RunSession(
+                endpoint = endpoint,
+                model = model,
+                maxIterations = maxIterations,
+                contextWindowTokens = contextWindowTokens,
+                history = history,
+                listener = listener,
+                isCancelled = isCancelled,
+                reasoning = reasoning,
+                conversationId = conversationId,
+                maxToolOutputTokens = maxToolOutputTokens,
+                checkToolOutputTokens = checkToolOutputTokens,
+                meter = meter,
+                toolsByName = available.associateBy { it.name },
+                toolDefinitions = toolDefinitions,
+                system = system,
+                overheadChars = HistoryCompaction.overheadChars(system, toolDefinitions),
+                tokenCap = maxTokens,
+            )
 
         try {
             while (true) {
-                if (used >= budget) {
-                    log.info("AICodingAgent reached the $budget tool-call iteration cap")
-                    if (!listener.onMaxIterations(used)) return
-                    budget += maxIterations
-                }
-                used++
-                val summarizer =
-                    HistoryCompaction.Summarizer { messages ->
-                        if (isCancelled()) {
-                            null
-                        } else {
-                            summarize(
-                                endpoint,
-                                model,
-                                messages,
-                                toolDefinitions,
-                                system,
-                                reasoning,
-                                listener,
-                                conversationId,
-                            )
-                        }
-                    }
-                HistoryCompaction
-                    .compact(history, contextWindowTokens, overheadChars, meter.tokensPerChar, summarizer)
-                    .takeIf { !it.isEmpty }
-                    ?.let {
-                        log.info(
-                            "Compacted the conversation: dropped ${it.evicted} tool result(s), " +
-                                "summarised ${it.summarizedMessages} message(s), " +
-                                "~${it.beforeTokens} tokens -> ~${it.afterTokens}",
-                        )
-                        meter.invalidateAnchor()
-                        listener.onCompacted(it)
-                    }
-                reportContext()
+                if (!acquireIteration(session)) return
+                compactHistory(session)
+                if (session.isCancelled()) return
 
-                if (isCancelled()) return
-                val sentMessages = history.size
-                val sentChars = MessageChars.of(history) + overheadChars
-                val turn =
-                    AICodingAgentClient.sendMessage(
-                        endpoint,
-                        model,
-                        tokenCap,
-                        history,
-                        toolDefinitions,
-                        system,
-                        reasoning,
-                        conversationId,
-                    )
-                turn.usage?.let(listener::onUsage)
-                val truncated = turn.stopReason == "max_tokens"
-                val content = if (truncated) withoutTrailingToolUse(turn.content) else turn.content
-                val droppedToolUse = content.size() < turn.content.size()
-                if (content.size() > 0) {
-                    history.add(ChatMessage("assistant", content))
-                }
-                turn.usage?.let {
-                    meter.observe(
-                        promptTokens = it.promptTokens,
-                        outputTokens = it.output_tokens,
-                        promptChars = sentChars,
-                        coveredMessages = if (content.size() > 0) sentMessages + 1 else sentMessages,
-                    )
-                    reportContext()
-                }
-
-                for (block in content) {
-                    val obj = block.asJsonObject
-                    when (obj.get("type")?.asString) {
-                        "text" -> listener.onAssistantText(obj.get("text")?.asString.orEmpty())
-                        "thinking" ->
-                            obj
-                                .get("thinking")
-                                ?.takeIf { it.isJsonPrimitive }
-                                ?.asString
-                                ?.takeIf { it.isNotBlank() }
-                                ?.let(listener::onThinking)
-                    }
-                }
-
-                val toolUseBlocks = content.filter { it.asJsonObject.get("type")?.asString == "tool_use" }
-                if (toolUseBlocks.isEmpty()) {
-                    if (!truncated) return
-                    val suggested =
-                        if (tokenCap >= MAX_TOKENS_CEILING) {
-                            tokenCap
-                        } else {
-                            (tokenCap * 2).coerceAtMost(MAX_TOKENS_CEILING)
-                        }
-                    val next = listener.onMaxTokens(tokenCap, suggested)?.takeIf { it > 0 } ?: return
-                    tokenCap = next
-                    history.add(
-                        ChatMessage.text("user", if (droppedToolUse) RETRY_TOOL_CALL_PROMPT else CONTINUE_PROMPT),
-                    )
+                val step = executeModelStep(session)
+                if (step.toolUseBlocks.isEmpty()) {
+                    if (!continueAfterTruncation(session, step)) return
                     continue
                 }
 
-                val toolResults = JsonArray()
-                val overruns = mutableListOf<Overrun>()
-                for ((ordinal, block) in toolUseBlocks.withIndex()) {
-                    val obj = block.asJsonObject
-                    val toolName = obj.get("name")?.asString.orEmpty()
-                    val toolUseId = obj.get("id")?.asString.orEmpty()
-                    val input = obj.getAsJsonObject("input") ?: JsonObject()
-                    val call = ToolCallId(turn.requestId, toolUseId)
-
-                    val startedAt = System.currentTimeMillis()
-                    var outcome = ToolOutcome.OK
-                    val resultText =
-                        if (isCancelled()) {
-                            outcome = ToolOutcome.CANCELLED
-                            CANCELLED_RESULT
-                        } else {
-                            listener.onToolStarted(call, toolName, input, toolsByName[toolName]?.interruptible ?: true)
-                            runCatching {
-                                val tool =
-                                    toolsByName[toolName] ?: throw AICodingAgentApiException("Unknown tool: $toolName")
-                                tool.execute(input, ToolExecutionContext(conversationId, turn.requestId, toolUseId))
-                            }.getOrElse { e ->
-                                log.info("Tool '$toolName' failed: ${e.message}")
-                                if (isCancelled()) {
-                                    outcome = ToolOutcome.CANCELLED
-                                    CANCELLED_RESULT
-                                } else {
-                                    outcome = ToolOutcome.FAILED
-                                    "Error: ${e.message}"
-                                }
-                            }
-                        }
-                    val elapsed = System.currentTimeMillis() - startedAt
-
-                    val resultTokens = TokenCounter.count(resultText)
-                    val produced = outcome == ToolOutcome.OK || outcome == ToolOutcome.FAILED
-                    if (checkToolOutputTokens && produced && resultTokens > maxToolOutputTokens) {
-                        log.info(
-                            "Tool '$toolName' returned $resultTokens tokens, over the " +
-                                "$maxToolOutputTokens-token limit: withholding it",
-                        )
-                        outcome = ToolOutcome.TOO_LARGE
-                        overruns += Overrun(toolName, toolUseId, resultText, resultTokens)
-                    }
-
-                    listener.onToolCall(call, toolName, input, resultText, outcome)
-
-                    val arguments = input.toString()
-                    ModelUsageDatabase.recordToolCall(
-                        ToolCallRecord(
-                            conversationId = conversationId,
-                            requestId = turn.requestId,
-                            ordinal = ordinal,
-                            toolUseId = toolUseId,
-                            toolName = toolName,
-                            arguments = arguments,
-                            result = resultText,
-                            outcome = outcome.name,
-                            argumentTokens = TokenCounter.count(arguments),
-                            resultTokens = resultTokens,
-                            durationMillis = elapsed,
-                        ),
-                    )
-
-                    toolResults.add(
-                        JsonObject().apply {
-                            addProperty("type", "tool_result")
-                            addProperty("tool_use_id", toolUseId)
-                            addProperty(
-                                "content",
-                                if (outcome == ToolOutcome.TOO_LARGE) {
-                                    withheldResult(resultTokens, maxToolOutputTokens)
-                                } else {
-                                    resultText
-                                },
-                            )
-                        },
-                    )
-                }
-
-                history.add(ChatMessage("user", toolResults))
-                reportContext()
-                if (overruns.isNotEmpty()) {
-                    overruns.forEach {
+                val batch = ToolBatchRunner.execute(session.toolContext(step.requestId), step.toolUseBlocks)
+                session.history.add(ChatMessage("user", batch.toolResults))
+                session.reportContext()
+                if (batch.overruns.isNotEmpty()) {
+                    batch.overruns.forEach {
                         listener.onToolOutputTooLarge(it.name, it.toolUseId, it.output, it.tokens, maxToolOutputTokens)
                     }
                     return
                 }
             }
         } finally {
-            answerDanglingToolUse(history)
+            ToolBatchRunner.answerDanglingToolUse(history)
         }
     }
 
-    private class Overrun(
-        val name: String,
-        val toolUseId: String,
-        val output: String,
-        val tokens: Int,
-    )
+    private fun acquireIteration(session: RunSession): Boolean {
+        if (session.used >= session.budget) {
+            log.info("AICodingAgent reached the ${session.budget} tool-call iteration cap")
+            if (!session.listener.onMaxIterations(session.used)) return false
+            session.budget += session.maxIterations
+        }
+        session.used++
+        return true
+    }
+
+    private fun compactHistory(session: RunSession) {
+        val summarizer =
+            HistoryCompaction.Summarizer { messages ->
+                if (session.isCancelled()) null else summarize(session, messages)
+            }
+        HistoryCompaction
+            .compact(
+                session.history,
+                session.contextWindowTokens,
+                session.overheadChars,
+                session.meter.tokensPerChar,
+                summarizer,
+            ).takeIf { !it.isEmpty }
+            ?.let {
+                log.info(
+                    "Compacted the conversation: dropped ${it.evicted} tool result(s), " +
+                        "summarised ${it.summarizedMessages} message(s), " +
+                        "~${it.beforeTokens} tokens -> ~${it.afterTokens}",
+                )
+                session.meter.invalidateAnchor()
+                session.listener.onCompacted(it)
+            }
+        session.reportContext()
+    }
+
+    private fun executeModelStep(session: RunSession): ModelStep {
+        val sentMessages = session.history.size
+        val sentChars = MessageChars.of(session.history) + session.overheadChars
+        val turn =
+            AICodingAgentClient.sendMessage(
+                session.endpoint,
+                session.model,
+                session.tokenCap,
+                session.history,
+                session.toolDefinitions,
+                session.system,
+                session.reasoning,
+                session.conversationId,
+            )
+        turn.usage?.let(session.listener::onUsage)
+
+        val truncated = turn.stopReason == "max_tokens"
+        val content = if (truncated) withoutTrailingToolUse(turn.content) else turn.content
+        val droppedToolUse = content.size() < turn.content.size()
+        if (content.size() > 0) {
+            session.history.add(ChatMessage("assistant", content))
+        }
+
+        turn.usage?.let {
+            session.meter.observe(
+                promptTokens = it.promptTokens,
+                outputTokens = it.output_tokens,
+                promptChars = sentChars,
+                coveredMessages = if (content.size() > 0) sentMessages + 1 else sentMessages,
+            )
+            session.reportContext()
+        }
+
+        emitAssistantBlocks(content, session.listener)
+        val toolUseBlocks = content.filter { it.asJsonObject.get("type")?.asString == "tool_use" }
+        return ModelStep(turn.requestId, truncated, droppedToolUse, toolUseBlocks)
+    }
+
+    private fun emitAssistantBlocks(
+        content: JsonArray,
+        listener: ResponseListener,
+    ) {
+        for (block in content) {
+            val obj = block.asJsonObject
+            when (obj.get("type")?.asString) {
+                "text" -> listener.onAssistantText(obj.get("text")?.asString.orEmpty())
+                "thinking" ->
+                    obj
+                        .get("thinking")
+                        ?.takeIf { it.isJsonPrimitive }
+                        ?.asString
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let(listener::onThinking)
+            }
+        }
+    }
+
+    private fun continueAfterTruncation(
+        session: RunSession,
+        step: ModelStep,
+    ): Boolean {
+        if (!step.truncated) return false
+        val suggested =
+            if (session.tokenCap >= MAX_TOKENS_CEILING) {
+                session.tokenCap
+            } else {
+                (session.tokenCap * 2).coerceAtMost(MAX_TOKENS_CEILING)
+            }
+        val next = session.listener.onMaxTokens(session.tokenCap, suggested)?.takeIf { it > 0 } ?: return false
+        session.tokenCap = next
+        session.history.add(
+            ChatMessage.text("user", if (step.droppedToolUse) RETRY_TOOL_CALL_PROMPT else CONTINUE_PROMPT),
+        )
+        return true
+    }
 
     private fun summarize(
-        endpoint: AICodingAgentEndpoint,
-        model: String,
+        session: RunSession,
         messages: List<ChatMessage>,
-        tools: List<ToolDefinition>,
-        system: String,
-        reasoning: ReasoningOptions,
-        listener: Listener,
-        conversationId: String,
     ): String? {
         log.info("Summarising ${messages.size} message(s) to make room in the context window")
         val request = messages + ChatMessage.text("user", HistoryCompaction.SUMMARY_REQUEST)
         val turn =
             try {
                 AICodingAgentClient.sendMessage(
-                    endpoint,
-                    model,
+                    session.endpoint,
+                    session.model,
                     SUMMARY_MAX_TOKENS,
                     request,
-                    tools,
-                    system,
-                    reasoning,
-                    conversationId,
+                    session.toolDefinitions,
+                    session.system,
+                    session.reasoning,
+                    session.conversationId,
                 )
             } catch (e: Exception) {
                 log.info("Summarising the conversation failed, leaving the history as it is: ${e.message}")
                 return null
             }
-        turn.usage?.let(listener::onUsage)
+        turn.usage?.let(session.listener::onUsage)
 
         return turn.content
             .filter { it.isJsonObject && it.asJsonObject.get("type")?.asString == "text" }
@@ -391,34 +329,20 @@ class AICodingAgent(
             }.takeIf { it.isNotBlank() }
     }
 
-    private fun answerDanglingToolUse(history: MutableList<ChatMessage>) {
-        val last = history.lastOrNull() ?: return
-        if (last.role != "assistant") return
-
-        val unanswered =
-            last.content.filter {
-                it.isJsonObject && it.asJsonObject.get("type")?.asString == "tool_use"
-            }
-        if (unanswered.isEmpty()) return
-
-        val results = JsonArray()
-        for (block in unanswered) {
-            results.add(
-                JsonObject().apply {
-                    addProperty("type", "tool_result")
-                    addProperty(
-                        "tool_use_id",
-                        block.asJsonObject
-                            .get("id")
-                            ?.asString
-                            .orEmpty(),
-                    )
-                    addProperty("content", ABANDONED_RESULT)
-                },
-            )
-        }
-        log.info("Answering ${results.size()} tool call(s) left dangling by a turn that did not finish")
-        history.add(ChatMessage("user", results))
+    private fun systemPrompt(agentPrompt: String): String {
+        val parts = mutableListOf(prompt())
+        runCatching { environment() }
+            .getOrDefault("")
+            .trim()
+            .takeIf { it.isNotEmpty() }
+            ?.let { parts.add(it) }
+        agentPrompt.trim().takeIf { it.isNotEmpty() }?.let { parts.add(it) }
+        runCatching { skills() }
+            .getOrDefault("")
+            .trim()
+            .takeIf { it.isNotEmpty() }
+            ?.let { parts.add(it) }
+        return parts.joinToString("\n\n")
     }
 
     private fun withoutTrailingToolUse(content: JsonArray): JsonArray {
@@ -428,5 +352,20 @@ class AICodingAgent(
         val trimmed = JsonArray()
         for (i in 0 until content.size() - 1) trimmed.add(content[i])
         return trimmed
+    }
+
+    companion object {
+        const val MAX_TOKENS_CEILING = 12_000
+        private const val SUMMARY_MAX_TOKENS = 4_000
+
+        private const val CONTINUE_PROMPT =
+            "Your previous response was cut off because it hit the output token limit. " +
+                "Continue from exactly where you stopped -- do not repeat what you already wrote " +
+                "and do not start over."
+
+        private const val RETRY_TOOL_CALL_PROMPT =
+            "Your previous response was cut off because it hit the output token limit, part-way " +
+                "through a tool call. The call was discarded and never ran. Make it again, picking " +
+                "up from any text you had already written -- do not repeat that text."
     }
 }
