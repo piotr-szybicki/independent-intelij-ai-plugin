@@ -2,7 +2,8 @@ package com.github.piotrszybicki.independentintelijaiplugin.mcp
 
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentTool
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalBroker
-import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfigurations
+import com.github.piotrszybicki.independentintelijaiplugin.settings.WorkspaceConfigurationMerger
+import com.github.piotrszybicki.independentintelijaiplugin.settings.WorkspaceConfigurationState
 import com.github.piotrszybicki.independentintelijaiplugin.tools.ChatWorkingDirectory
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.components.Service
@@ -22,7 +23,7 @@ class McpService(
         val error: String?,
     )
 
-    private val approvals = McpApprovalGate()
+    private val approvals = McpApprovalGate(project)
 
     private class Connection(
         val client: McpClient?,
@@ -84,28 +85,21 @@ class McpService(
     override fun dispose() = reload()
 
     private fun current(): List<Connection> {
-        val text = AgentConfigurations.getInstance(project).text().orEmpty()
-        connections?.let { if (builtFrom == text && builtRoot == ChatWorkingDirectory.path(project)) return it }
+        val workspaceState = WorkspaceConfigurationState.getInstance(project).state
+        val fingerprint = workspaceState.mcpServers.toString()
+        connections?.let { if (builtFrom == fingerprint && builtRoot == ChatWorkingDirectory.path(project)) return it }
 
         connections?.forEach { runCatching { it.client?.close() } }
 
-        val built = connect(text)
+        val built = connect(workspaceState)
         connections = built
-        builtFrom = text
+        builtFrom = fingerprint
         builtRoot = ChatWorkingDirectory.path(project)
         return built
     }
 
-    private fun connect(text: String): List<Connection> {
-        val configs =
-            try {
-                McpServerConfig.parseSettings(text)
-            } catch (e: McpConfigException) {
-                LOG.info("MCP configuration is unusable: ${e.message}")
-                return listOf(
-                    Connection(null, emptyList(), ServerStatus("(configuration)", "", 0, e.message)),
-                )
-            }
+    private fun connect(workspaceState: WorkspaceConfigurationState.State): List<Connection> {
+        val configs = WorkspaceConfigurationMerger.toMcpServers(workspaceState)
 
         val workingDir = ChatWorkingDirectory.path(project)?.let(::File)
         val usedNames = mutableSetOf<String>()

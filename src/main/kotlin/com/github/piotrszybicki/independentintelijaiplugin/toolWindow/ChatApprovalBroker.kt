@@ -15,7 +15,7 @@ internal class ChatApprovalBroker(
     private val approvalState: () -> ChatApprovalState,
     private val policy: ApprovalPolicy =
         ApprovalPolicy { request ->
-            SessionApprovalPolicy(approvalState()).evaluate(request)
+            SessionApprovalPolicy(project, approvalState()).evaluate(request)
         },
     private val isCurrentChat: (String) -> Boolean,
     private val registerPending: (

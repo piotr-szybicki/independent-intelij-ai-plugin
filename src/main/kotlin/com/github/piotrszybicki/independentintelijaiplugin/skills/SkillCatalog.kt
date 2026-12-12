@@ -1,6 +1,6 @@
 package com.github.piotrszybicki.independentintelijaiplugin.skills
 
-import com.github.piotrszybicki.independentintelijaiplugin.settings.AICodingAgentSettingsState
+import com.github.piotrszybicki.independentintelijaiplugin.settings.WorkspaceConfigurationState
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
 import java.io.File
@@ -25,7 +25,7 @@ object SkillCatalog {
     private val LOG = Logger.getInstance(SkillCatalog::class.java)
 
     fun scan(project: Project): Scan {
-        val text = AICodingAgentSettingsState.getInstance().state.skillPaths
+        val text = WorkspaceConfigurationState.getInstance(project).state.skillPaths
         val base = project.basePath?.let(::File)
         val projectSkills = SkillRoot.parseAll(".skills", base)
         val configured = SkillRoot.parseAll(text, base)
@@ -84,8 +84,11 @@ object SkillCatalog {
      * The skills the settings page leaves enabled, out of [scanned]. A blank selection there means
      * every skill, which is why an empty list is not the same as none.
      */
-    fun enabledIn(scanned: List<SkillDefinition>): List<SkillDefinition> {
-        val enabled = AICodingAgentSettingsState.getInstance().state.enabledSkills
+    fun enabledIn(
+        project: Project,
+        scanned: List<SkillDefinition>,
+    ): List<SkillDefinition> {
+        val enabled = WorkspaceConfigurationState.getInstance(project).state.enabledSkills
         if (enabled.isBlank()) return scanned
         val enabledSet = enabled.split(",").mapTo(mutableSetOf()) { it.trim() }
         val selected = scanned.filter { it.name in enabledSet }

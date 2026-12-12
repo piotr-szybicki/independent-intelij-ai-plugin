@@ -45,7 +45,7 @@ internal class SkillMentionPopup(
         val at = MentionPopupSupport.caretPoint(input, offset) ?: return
 
         val skills =
-            runCatching { SkillCatalog.enabledIn(SkillCatalog.scan(project).skills) }
+            runCatching { SkillCatalog.enabledIn(project, SkillCatalog.scan(project).skills) }
                 .getOrDefault(emptyList())
         if (skills.isEmpty()) {
             JBPopupFactory

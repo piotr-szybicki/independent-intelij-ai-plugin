@@ -22,3 +22,5 @@ Try to call multiple tools in a single turn. To minimize the numbers of round tr
 
 GitHub branch naming rules allow these prefixes: `feature/`, `bugfix/`.
 Use one of these prefixes when creating a branch.
+
+Do not run Gradle builds or tests until we finish building a feature (unless explicitly asked).

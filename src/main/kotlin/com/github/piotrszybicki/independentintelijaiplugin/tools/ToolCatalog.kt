@@ -1,7 +1,7 @@
 package com.github.piotrszybicki.independentintelijaiplugin.tools
 
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentTool
-import com.github.piotrszybicki.independentintelijaiplugin.settings.AICodingAgentSettingsState
+import com.github.piotrszybicki.independentintelijaiplugin.settings.WorkspaceConfigurationState
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
 
@@ -62,8 +62,11 @@ object ToolCatalog {
             }
         }
 
-    fun enabledIn(tools: List<AICodingAgentTool>): List<AICodingAgentTool> {
-        val enabled = parse(AICodingAgentSettingsState.getInstance().state.enabledTools)
+    fun enabledIn(
+        project: Project,
+        tools: List<AICodingAgentTool>,
+    ): List<AICodingAgentTool> {
+        val enabled = parse(WorkspaceConfigurationState.getInstance(project).state.enabledTools)
         return tools.filter { it.name in enabled }
     }
 

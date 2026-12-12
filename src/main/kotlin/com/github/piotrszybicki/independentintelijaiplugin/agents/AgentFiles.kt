@@ -76,7 +76,6 @@ object AgentFiles {
         markdown: String,
     ): String =
         markdown.trim().takeIf { it.isNotEmpty() }
-            ?: agent.specTemplate.takeIf { it.isNotEmpty() }
             ?: "Describe what @${agent.name} should do."
 
     private fun save(

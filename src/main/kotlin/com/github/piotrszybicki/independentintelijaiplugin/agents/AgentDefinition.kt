@@ -13,7 +13,6 @@ data class AgentDefinition(
     val skills: List<String> = emptyList(),
     val configurationName: String? = null,
     val model: String? = null,
-    val specTemplate: String = "",
     val file: File? = null,
     val origin: String,
 ) {
@@ -48,7 +47,6 @@ data class AgentDefinition(
                 skills = namesOf(frontmatter["skills"]),
                 configurationName = frontmatter["configuration"]?.takeIf { it.isNotBlank() },
                 model = frontmatter["model"]?.takeIf { it.isNotBlank() },
-                specTemplate = frontmatter["spec_template"].orEmpty().trim(),
                 file = file.absoluteFile,
                 origin = FILE,
             )

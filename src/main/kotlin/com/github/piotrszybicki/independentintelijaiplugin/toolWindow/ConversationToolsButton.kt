@@ -59,7 +59,7 @@ internal class ConversationToolsButton(
                     indicator.isIndeterminate = true
                     entries = runCatching { mcpEntries() }.getOrDefault(emptyList())
                     skills =
-                        runCatching { SkillCatalog.enabledIn(SkillCatalog.scan(project).skills) }
+                        runCatching { SkillCatalog.enabledIn(project, SkillCatalog.scan(project).skills) }
                             .getOrDefault(emptyList())
                 }
 

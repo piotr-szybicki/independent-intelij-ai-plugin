@@ -1,11 +1,9 @@
 package com.github.piotrszybicki.independentintelijaiplugin.toolWindow
 
 import com.github.piotrszybicki.independentintelijaiplugin.history.ChatHistoryService
-import com.github.piotrszybicki.independentintelijaiplugin.settings.AICodingAgentSettingsConfigurable
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfigurations
-import com.github.piotrszybicki.independentintelijaiplugin.settings.ProjectSystemPrompt
+import com.github.piotrszybicki.independentintelijaiplugin.settings.WorkspaceConfigurationDialog
 import com.intellij.icons.AllIcons
-import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
@@ -53,8 +51,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
         project: Project,
         toolWindow: ToolWindow,
     ) {
-        val unavailableReason =
-            AgentConfigurations.getInstance(project).unavailableReason ?: ProjectSystemPrompt.unavailableReason(project)
+        val unavailableReason = AgentConfigurations.getInstance(project).unavailableReason
         if (unavailableReason != null) {
             val content = ContentFactory.getInstance().createContent(unavailablePanel(unavailableReason), null, false)
             toolWindow.contentManager.addContent(content)
@@ -97,11 +94,8 @@ class ChatToolWindowFactory : ToolWindowFactory {
                     chatPanel.startNewChat()
                     toolWindow.contentManager.setSelectedContent(content)
                 },
-                DumbAwareAction.create("Settings", AllIcons.General.Settings) {
-                    ShowSettingsUtil.getInstance().showSettingsDialog(
-                        project,
-                        AICodingAgentSettingsConfigurable::class.java,
-                    )
+                DumbAwareAction.create("Workspace Configuration", AllIcons.General.Settings) {
+                    WorkspaceConfigurationDialog(project).show()
                 },
             ),
         )

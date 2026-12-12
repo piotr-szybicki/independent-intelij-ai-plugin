@@ -17,8 +17,9 @@ class SkillSelectionDialog(
     project: Project?,
     private val skills: List<SkillDefinition>,
     selected: Set<String>,
+    emptyMeansAll: Boolean = true,
 ) : DialogWrapper(project) {
-    private val allInitially = selected.isEmpty()
+    private val allInitially = emptyMeansAll && selected.isEmpty()
 
     private val boxes: Map<String, JBCheckBox> =
         skills.associate { skill ->

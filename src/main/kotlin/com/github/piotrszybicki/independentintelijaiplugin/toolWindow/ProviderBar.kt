@@ -1,8 +1,8 @@
 package com.github.piotrszybicki.independentintelijaiplugin.toolWindow
 
-import com.github.piotrszybicki.independentintelijaiplugin.settings.AICodingAgentSettingsState
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfiguration
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfigurations
+import com.github.piotrszybicki.independentintelijaiplugin.settings.WorkspaceConfigurationState
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
@@ -74,7 +74,8 @@ internal class ProviderBar(
         }
 
     fun seedFromDefault() {
-        val settings = AICodingAgentSettingsState.getInstance().state
+        AgentConfigurations.getInstance(project).load()
+        val settings = WorkspaceConfigurationState.getInstance(project).state
         configurationName = settings.activeConfiguration
         modelName = settings.activeModel
         refresh()
@@ -131,7 +132,7 @@ internal class ProviderBar(
     }
 
     private fun rememberAsDefault() {
-        val settings = AICodingAgentSettingsState.getInstance().state
+        val settings = WorkspaceConfigurationState.getInstance(project).state
         settings.activeConfiguration = configurationName
         settings.activeModel = modelName
     }
