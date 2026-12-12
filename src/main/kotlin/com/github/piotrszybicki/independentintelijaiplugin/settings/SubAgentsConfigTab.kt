@@ -14,6 +14,7 @@ import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.ValidationInfo
 import com.intellij.ui.ColoredListCellRenderer
+import com.intellij.ui.JBColor
 import com.intellij.ui.JBSplitter
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.components.JBCheckBox
@@ -22,6 +23,7 @@ import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.JBTextField
+import com.intellij.ui.dsl.builder.Align
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.util.ui.JBUI
@@ -34,6 +36,7 @@ import javax.swing.JComponent
 import javax.swing.JList
 import javax.swing.JPanel
 import javax.swing.ListSelectionModel
+import javax.swing.ScrollPaneConstants
 
 internal class SubAgentsConfigTab(
     private val project: Project,
@@ -96,7 +99,14 @@ internal class SubAgentsConfigTab(
     private val skillsSummaryLabel = JBLabel()
     private val chooseSkillsButton = JButton("Choose Skills…")
     private val clearSkillsButton = JButton("None")
-    private val promptArea = JBTextArea(8, 36).apply { lineWrap = true }
+    private val promptArea =
+        JBTextArea(11, 40).apply {
+            lineWrap = true
+            wrapStyleWord = true
+            font = JBUI.Fonts.label()
+            margin = JBUI.insets(8, 10)
+            emptyText.text = "Describe this agent's role, instructions, and boundaries…"
+        }
 
     override val component: JComponent = buildUi()
 
@@ -209,7 +219,19 @@ internal class SubAgentsConfigTab(
                     cell(chooseSkillsButton)
                     cell(clearSkillsButton)
                 }
-                row("System prompt:") { scrollCell(promptArea).align(AlignX.FILL) }
+                group("System Prompt") {
+                    row {
+                        cell(
+                            JBScrollPane(promptArea).apply {
+                                border = JBUI.Borders.customLine(JBColor.border(), 1)
+                                horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
+                                preferredSize = JBUI.size(0, 200)
+                                minimumSize = JBUI.size(0, 140)
+                            },
+                        ).align(Align.FILL)
+                    }.resizableRow()
+                        .rowComment("Sent as the system instructions whenever this sub-agent handles a task.")
+                }
             }.apply { border = JBUI.Borders.empty(4, 12) }
 
         return JBSplitter(false, 0.30f).apply {
