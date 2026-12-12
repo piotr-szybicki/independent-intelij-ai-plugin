@@ -202,4 +202,28 @@ class WorkspaceConfigurationTest {
         assertEquals(emptyList<String>(), explicitSections.conversationDefaults.tools)
         assertEquals(emptyList<String>(), explicitSections.conversationDefaults.mcpTools)
     }
+
+    @Test
+    fun `export and import round-trips workspace configuration and handles partial JSON`() {
+        val original =
+            WorkspaceConfigurationState.State(
+                initializedFromAppDefaults = true,
+                activeConfiguration = "Anthropic Claude",
+                activeModel = "claude-opus-5",
+                maxIterations = 15,
+                confirmMcpToolCalls = false,
+                systemPrompt = "Custom prompt",
+                findInFilesBlockedPhrases = mutableListOf("secret"),
+                usageDatabaseEnabled = false,
+            )
+
+        val json = WorkspaceConfigurationExport.toJson(original)
+        val restored = WorkspaceConfigurationExport.fromJson(json)
+        assertEquals(original, restored)
+
+        val partial = WorkspaceConfigurationExport.fromJson("""{"systemPrompt": "Only prompt"}""")
+        assertEquals("Only prompt", partial.systemPrompt)
+        assertEquals(WorkspaceConfigurationState.DEFAULT_MAX_ITERATIONS, partial.maxIterations)
+        assertTrue(partial.initializedFromAppDefaults)
+    }
 }
