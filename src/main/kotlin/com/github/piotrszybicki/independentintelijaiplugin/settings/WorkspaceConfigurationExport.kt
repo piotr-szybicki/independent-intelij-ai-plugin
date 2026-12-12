@@ -13,22 +13,22 @@ object WorkspaceConfigurationExport {
     fun toJson(state: WorkspaceConfigurationState.State): String = gson.toJson(state) + "\n"
 
     fun fromJson(text: String): WorkspaceConfigurationState.State {
-        if (text.isBlank()) throw IllegalArgumentException("Configuration file is empty.")
+        require(text.isNotBlank()) { "Configuration file is empty." }
         val element =
             try {
                 JsonParser.parseString(text)
             } catch (e: Exception) {
                 throw IllegalArgumentException("File is not valid JSON: ${e.message}", e)
             }
-        if (element == null || !element.isJsonObject) {
-            throw IllegalArgumentException("Expected a JSON object at the top level.")
-        }
+        require(element != null && element.isJsonObject) { "Expected a JSON object at the top level." }
         val parsed =
-            try {
-                gson.fromJson(element, WorkspaceConfigurationState.State::class.java)
-            } catch (e: Exception) {
-                throw IllegalArgumentException("Could not read workspace configuration: ${e.message}", e)
-            } ?: throw IllegalArgumentException("Configuration file is empty.")
+            requireNotNull(
+                try {
+                    gson.fromJson(element, WorkspaceConfigurationState.State::class.java)
+                } catch (e: Exception) {
+                    throw IllegalArgumentException("Could not read workspace configuration: ${e.message}", e)
+                },
+            ) { "Configuration file is empty." }
 
         return sanitize(parsed)
     }
