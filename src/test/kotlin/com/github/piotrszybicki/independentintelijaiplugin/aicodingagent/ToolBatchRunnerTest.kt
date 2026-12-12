@@ -13,7 +13,11 @@ class ToolBatchRunnerTest {
             addProperty("name", "tool")
         }
 
-    private fun assistant(vararg blocks: JsonObject) = ChatMessage("assistant", JsonArray().apply { blocks.forEach(::add) })
+    private fun assistant(vararg blocks: JsonObject) =
+        ChatMessage(
+            "assistant",
+            JsonArray().apply { blocks.forEach(::add) },
+        )
 
     @Test
     fun `dangling tool calls are answered with one user message`() {
@@ -36,10 +40,11 @@ class ToolBatchRunnerTest {
 
     @Test
     fun `text blocks next to tool calls are not answered`() {
-        val text = JsonObject().apply {
-            addProperty("type", "text")
-            addProperty("text", "working")
-        }
+        val text =
+            JsonObject().apply {
+                addProperty("type", "text")
+                addProperty("text", "working")
+            }
         val history = mutableListOf(assistant(text, toolUse("a")))
 
         ToolBatchRunner.answerDanglingToolUse(history)

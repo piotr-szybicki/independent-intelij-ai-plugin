@@ -17,10 +17,11 @@ class ToolSummaryTest {
 
     @Test
     fun `summarize falls back to the first primitive and ignores nested values`() {
-        val input = JsonObject().apply {
-            add("list", JsonArray())
-            addProperty("count", 3)
-        }
+        val input =
+            JsonObject().apply {
+                add("list", JsonArray())
+                addProperty("count", 3)
+            }
 
         assertEquals("3", ToolSummary.summarize(input))
     }

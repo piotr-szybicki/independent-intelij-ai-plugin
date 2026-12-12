@@ -64,10 +64,13 @@ class McpClientTest {
         val withText =
             JsonObject().apply {
                 addProperty("type", "resource")
-                add("resource", JsonObject().apply {
-                    addProperty("uri", "file:///a")
-                    addProperty("text", "body")
-                })
+                add(
+                    "resource",
+                    JsonObject().apply {
+                        addProperty("uri", "file:///a")
+                        addProperty("text", "body")
+                    },
+                )
             }
         val binary =
             JsonObject().apply {
@@ -75,7 +78,10 @@ class McpClientTest {
                 add("resource", JsonObject().apply { addProperty("uri", "file:///b") })
             }
 
-        assertEquals("file:///a:\nbody\n\n[binary resource: file:///b]", McpClient.renderResult(result(withText, binary)))
+        assertEquals(
+            "file:///a:\nbody\n\n[binary resource: file:///b]",
+            McpClient.renderResult(result(withText, binary)),
+        )
     }
 
     @Test
