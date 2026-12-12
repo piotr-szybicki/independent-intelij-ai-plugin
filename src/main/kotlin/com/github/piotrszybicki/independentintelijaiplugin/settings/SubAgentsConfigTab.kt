@@ -75,9 +75,6 @@ internal class SubAgentsConfigTab(
                             value.name.ifBlank { "(unnamed agent)" },
                             SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES,
                         )
-                        if (value.description.isNotBlank()) {
-                            append("  ${value.description.take(40)}", SimpleTextAttributes.GRAYED_SMALL_ATTRIBUTES)
-                        }
                     }
                 }
         }
@@ -234,7 +231,7 @@ internal class SubAgentsConfigTab(
                 }
             }.apply { border = JBUI.Borders.empty(4, 12) }
 
-        return JBSplitter(false, 0.30f).apply {
+        return JBSplitter(false, 0.24f).apply {
             firstComponent = left
             secondComponent = JBScrollPane(right).apply { border = JBUI.Borders.empty() }
         }

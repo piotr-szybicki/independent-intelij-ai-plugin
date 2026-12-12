@@ -65,9 +65,11 @@ internal class AgentMentionPopup(
                     hasFocus: Boolean,
                 ) {
                     append("@${value.name}", SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES)
-                    append("  ${value.description}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
-                    if (!value.isFromFile) append("  ${value.origin}", SimpleTextAttributes.GRAYED_SMALL_ATTRIBUTES)
-                    toolTipText = "Tools: ${value.tools.describe()}"
+                    toolTipText =
+                        listOfNotNull(
+                            value.description.takeIf { it.isNotBlank() },
+                            "Tools: ${value.tools.describe()}",
+                        ).joinToString(" — ")
                 }
             }
 
@@ -84,7 +86,7 @@ internal class AgentMentionPopup(
                 .setItemChosenCallback { agent ->
                     ComposerSubmitSuppression.suppressNextSubmit(input)
                     MentionPopupSupport.replaceMarker(input, MENTION, "@${agent.name} ", offset)
-                }.setAdText("Choose an agent, then add instructions or send the mention alone")
+                }.setAdText("Choose an agent")
                 .createPopup()
 
         popup = created

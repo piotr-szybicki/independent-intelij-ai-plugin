@@ -40,7 +40,7 @@ class WorkspaceConfigurationDialog(
     override fun createCenterPanel(): JComponent {
         tabbedPane.removeAll()
         tabs.forEach { tab -> tabbedPane.addTab(tab.title, tab.component) }
-        tabbedPane.preferredSize = JBUI.size(820, 560)
+        tabbedPane.preferredSize = JBUI.size(720, 540)
         return tabbedPane
     }
 
