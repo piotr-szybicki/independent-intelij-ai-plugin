@@ -21,6 +21,7 @@ class WorkspaceConfigurationTest {
                 enabledTools = "ask,read_project_file",
                 skillPaths = ".skills\n/extra/skills",
                 enabledSkills = "ci-checks",
+                systemPrompt = "You are a helpful IntelliJ assistant on \${sys:os.name}.",
                 providerPreferences =
                     mutableListOf(
                         WorkspaceConfigurationState.ProviderPreferenceState(

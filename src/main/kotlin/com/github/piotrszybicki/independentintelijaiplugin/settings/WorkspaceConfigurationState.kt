@@ -74,6 +74,7 @@ class WorkspaceConfigurationState : PersistentStateComponent<WorkspaceConfigurat
         var enabledTools: String = ToolCatalog.DEFAULT_ENABLED,
         var skillPaths: String = SkillRoot.DEFAULT_PATHS,
         var enabledSkills: String = "",
+        var systemPrompt: String = "",
         var providerPreferences: MutableList<ProviderPreferenceState> = mutableListOf(),
         var mcpServers: MutableList<McpServerState> = mutableListOf(),
         var agents: MutableList<AgentRosterEntryState> = mutableListOf(),

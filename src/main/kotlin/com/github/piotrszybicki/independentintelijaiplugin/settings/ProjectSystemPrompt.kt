@@ -5,8 +5,23 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 object ProjectSystemPrompt {
-    private const val FILE_NAME = "AGENT.MD"
+    const val FILE_NAME = "AGENT.MD"
     private val REFERENCE = Regex("""\$\{(env|sys):([A-Za-z_][A-Za-z0-9_.-]*)}""")
+
+    fun expand(
+        text: String,
+        environment: (String) -> String? = System::getenv,
+        systemProperty: (String) -> String? = System::getProperty,
+    ): String =
+        REFERENCE.replace(text) { match ->
+            val name = match.groupValues[2]
+            val value =
+                when (match.groupValues[1]) {
+                    "env" -> environment(name)
+                    else -> systemProperty(name)
+                }
+            value ?: match.value
+        }
 
     fun read(
         root: Path?,
@@ -22,18 +37,18 @@ object ProjectSystemPrompt {
             } catch (e: Exception) {
                 throw IllegalStateException("Cannot read $file: ${e.message}", e)
             }
-        return REFERENCE.replace(text) { match ->
-            val name = match.groupValues[2]
-            val value =
-                when (match.groupValues[1]) {
-                    "env" -> environment(name)
-                    else -> systemProperty(name)
-                }
-            value ?: match.value
-        }
+        return expand(text, environment, systemProperty)
     }
 
-    fun read(project: Project): String = read(project.basePath?.let { Path.of(it) })
+    fun read(project: Project): String {
+        val configured = WorkspaceConfigurationState.getInstance(project).state.systemPrompt
+        if (configured.isNotBlank()) return expand(configured)
+        return read(project.basePath?.let { Path.of(it) })
+    }
 
-    fun unavailableReason(project: Project): String? = runCatching { read(project) }.exceptionOrNull()?.message
+    fun unavailableReason(project: Project): String? {
+        val configured = WorkspaceConfigurationState.getInstance(project).state.systemPrompt
+        if (configured.isNotBlank()) return null
+        return runCatching { read(project) }.exceptionOrNull()?.message
+    }
 }
