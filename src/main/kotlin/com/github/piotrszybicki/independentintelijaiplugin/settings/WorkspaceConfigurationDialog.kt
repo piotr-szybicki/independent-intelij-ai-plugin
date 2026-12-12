@@ -81,7 +81,7 @@ class WorkspaceConfigurationDialog(
     ): List<WorkspaceConfigTab> =
         listOf(
             ProvidersConfigTab(jsonText, state, ::reloadAllFromJson),
-            SystemPromptConfigTab(project, state),
+            SystemPromptConfigTab(state),
             McpConfigTab(project, state),
             SubAgentsConfigTab(project, jsonText, state),
             DefaultsConfigTab(project, state),

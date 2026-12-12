@@ -2,7 +2,6 @@ package com.github.piotrszybicki.independentintelijaiplugin.toolWindow
 
 import com.github.piotrszybicki.independentintelijaiplugin.history.ChatHistoryService
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfigurations
-import com.github.piotrszybicki.independentintelijaiplugin.settings.ProjectSystemPrompt
 import com.github.piotrszybicki.independentintelijaiplugin.settings.WorkspaceConfigurationDialog
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.project.DumbAwareAction
@@ -52,8 +51,7 @@ class ChatToolWindowFactory : ToolWindowFactory {
         project: Project,
         toolWindow: ToolWindow,
     ) {
-        val unavailableReason =
-            AgentConfigurations.getInstance(project).unavailableReason ?: ProjectSystemPrompt.unavailableReason(project)
+        val unavailableReason = AgentConfigurations.getInstance(project).unavailableReason
         if (unavailableReason != null) {
             val content = ContentFactory.getInstance().createContent(unavailablePanel(unavailableReason), null, false)
             toolWindow.contentManager.addContent(content)

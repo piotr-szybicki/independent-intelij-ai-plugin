@@ -10,7 +10,7 @@ import com.intellij.openapi.util.text.StringUtil
 class AgentConfigurationStartup : ProjectActivity {
     override suspend fun execute(project: Project) {
         val configurations = AgentConfigurations.getInstance(project)
-        (configurations.unavailableReason ?: ProjectSystemPrompt.unavailableReason(project))?.let { reason ->
+        configurations.unavailableReason?.let { reason ->
             LOG.warn("AICodingAgent is not starting: $reason")
             NotificationGroupManager
                 .getInstance()
