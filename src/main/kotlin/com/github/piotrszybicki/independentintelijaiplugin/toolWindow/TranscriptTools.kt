@@ -7,6 +7,7 @@ internal interface TranscriptTools {
         summary: String,
         details: String,
         status: ChatTranscript.ToolStatus = ChatTranscript.ToolStatus.DONE,
+        overTokenLimit: Boolean = false,
     ): ChatTranscript.RunningTool
 
     fun startToolCall(
@@ -17,6 +18,4 @@ internal interface TranscriptTools {
     ): ChatTranscript.RunningTool
 
     fun endAiTurn()
-
-    fun setTurnContinuable(offered: Boolean)
 }

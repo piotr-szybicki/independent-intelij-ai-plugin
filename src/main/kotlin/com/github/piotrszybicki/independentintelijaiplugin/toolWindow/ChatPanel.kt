@@ -107,7 +107,6 @@ internal class ChatPanel(
         TranscriptLedger(
             project = project,
             onCancelTurn = { turnCoordinator.cancelTurn() },
-            onContinueTurn = { turnCoordinator.continueTurn() },
             onSideChat = { sideChatCoordinator.startTextSideChat(it) },
             onRestoreCheckpoint = ::restoreCheckpoint,
             handoffCallbacks = { handoffCoordinator },
@@ -572,7 +571,6 @@ internal class ChatPanel(
             } ?: return
 
         session.rollbackMessagesTo(checkpointHistorySize)
-        session.raisedMaxTokens = 0
         session.contextMeter.reset()
         turnCoordinator.resetTransientState()
         refreshContextDisplay()

@@ -24,10 +24,12 @@ object AICodingAgentClient {
             .connectTimeout(Duration.ofSeconds(30))
             .build()
 
+    private const val ANTHROPIC_DEFAULT_MAX_TOKENS = 8_000
+
     fun sendMessage(
         endpoint: AICodingAgentEndpoint,
         model: String,
-        maxTokens: Int,
+        maxTokens: Int? = null,
         messages: List<ChatMessage>,
         tools: List<ToolDefinition> = emptyList(),
         system: String? = null,
@@ -40,7 +42,7 @@ object AICodingAgentClient {
     private fun sendMessageAttempt(
         endpoint: AICodingAgentEndpoint,
         model: String,
-        maxTokens: Int,
+        maxTokens: Int?,
         messages: List<ChatMessage>,
         tools: List<ToolDefinition>,
         system: String?,
@@ -54,18 +56,20 @@ object AICodingAgentClient {
 
         val requestBody =
             when (endpoint.protocol) {
-                WireProtocol.ANTHROPIC_MESSAGES ->
+                WireProtocol.ANTHROPIC_MESSAGES -> {
+                    val effectiveMaxTokens = maxTokens ?: ANTHROPIC_DEFAULT_MAX_TOKENS
                     gson.toJson(
                         AICodingAgentRequest(
                             model,
-                            maxTokens,
+                            effectiveMaxTokens,
                             systemBlocks(system),
                             withCacheBreakpoints(repaired),
                             tools.ifEmpty { null },
-                            reasoning.thinkingJson(model, maxTokens),
+                            reasoning.thinkingJson(model, effectiveMaxTokens),
                             reasoning.outputConfigJson(model),
                         ),
                     )
+                }
 
                 WireProtocol.OPENAI_CHAT_COMPLETIONS ->
                     OpenAiProtocol

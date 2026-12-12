@@ -28,7 +28,6 @@ internal class FileRepairConversation(
         AICodingAgentClient.sendMessage(
             endpoint = AICodingAgentEndpoint.from(configuration),
             model = configuration.model,
-            maxTokens = configuration.maxTokens,
             messages = listOf(ChatMessage.text("user", request)),
             system = SYSTEM,
             reasoning = ReasoningOptions.from(configuration),
@@ -60,7 +59,7 @@ internal class FileRepairConversation(
         save()
         // Keep the complete transcript, but each request needs only the latest complete file and diagnostics.
         // This avoids compaction ever clipping the source or inheriting the original agent's context.
-        check(TokenCounter.count(request + SYSTEM) + configuration.maxTokens < configuration.contextWindowTokens) {
+        check(TokenCounter.count(request + SYSTEM) < configuration.contextWindowTokens) {
             "The complete file does not fit the repair model's context window."
         }
         val turn = send(request, id)

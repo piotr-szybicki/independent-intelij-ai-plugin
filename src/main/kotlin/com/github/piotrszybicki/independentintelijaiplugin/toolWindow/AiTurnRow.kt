@@ -13,7 +13,6 @@ import javax.swing.SwingConstants
 internal class AiTurnRow(
     first: ChatRow,
     onExport: (String) -> Unit,
-    onContinue: () -> Unit,
     private val onReturn: ((String) -> Boolean)? = null,
 ) : ChatRow(BorderLayout()) {
     private val contents = mutableListOf<ChatRow>()
@@ -57,19 +56,6 @@ internal class AiTurnRow(
         if (onReturn?.invoke(finalMarkdown()) == true) returnSummary.settle("Returned")
     }
 
-    private val continueTurn =
-        CardButton(
-            "Continue",
-            "Send the conversation again and carry on from where the limit stopped this turn",
-            onContinue,
-        ).apply { isVisible = false }
-
-    fun setContinuable(offered: Boolean) {
-        continueTurn.isVisible = offered
-        revalidate()
-        repaint()
-    }
-
     private val footer =
         JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
             isOpaque = false
@@ -77,7 +63,6 @@ internal class AiTurnRow(
                 JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
                     isOpaque = false
                     add(returnSummary.component)
-                    add(continueTurn.component)
                 },
                 BorderLayout.WEST,
             )

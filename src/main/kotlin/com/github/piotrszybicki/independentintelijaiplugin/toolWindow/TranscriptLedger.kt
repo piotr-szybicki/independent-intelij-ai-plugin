@@ -14,7 +14,6 @@ import javax.swing.JComponent
 internal class TranscriptLedger(
     private val project: Project,
     onCancelTurn: () -> Unit,
-    onContinueTurn: () -> Unit,
     onSideChat: (String) -> Unit,
     private val onRestoreCheckpoint: (Int) -> Unit,
     private val handoffCallbacks: () -> TranscriptInteractiveCards.HandoffCallbacks,
@@ -32,7 +31,6 @@ internal class TranscriptLedger(
         ChatTranscript(
             project = project,
             onCancel = onCancelTurn,
-            onContinue = onContinueTurn,
             onSideChat = onSideChat,
         ).also { it.component.name = "chat.transcript" }
 
@@ -140,7 +138,6 @@ internal class TranscriptLedger(
                 )
             }
             is TranscriptTurnSink.Event.LiveCost -> transcript.setTurnCost(event.label, event.tooltip)
-            is TranscriptTurnSink.Event.TurnContinuable -> transcript.setTurnContinuable(event.offered)
             is TranscriptTurnSink.Event.Error -> {
                 entries += Entry(StoredRow(StoredRow.ERROR, text = event.message))
                 transcript.addError(event.message)
@@ -178,9 +175,10 @@ internal class TranscriptLedger(
         summary: String,
         details: String,
         status: ChatTranscript.ToolStatus,
+        overTokenLimit: Boolean,
     ): ChatTranscript.RunningTool? {
         if (runningTool != null) {
-            return finishRunningTool(details, status)
+            return finishRunningTool(details, status, overTokenLimit)
         }
         entries +=
             Entry(
@@ -191,9 +189,10 @@ internal class TranscriptLedger(
                     details = details,
                     status = stored(status),
                     requestId = requestId,
+                    overTokenLimit = overTokenLimit,
                 ),
             )
-        return transcript.addToolCall(requestId, name, summary, details, status)
+        return transcript.addToolCall(requestId, name, summary, details, status, overTokenLimit)
     }
 
     override fun finishTurn(costSnapshot: TurnCostTracker.Snapshot?) {
@@ -314,15 +313,16 @@ internal class TranscriptLedger(
     private fun finishRunningTool(
         details: String,
         status: ChatTranscript.ToolStatus,
+        overTokenLimit: Boolean = false,
     ): ChatTranscript.RunningTool? {
         val row = runningTool ?: return null
         val entry = runningToolEntry
         runningTool = null
         runningToolEntry = null
 
-        row.finish(details, status)
+        row.finish(details, status, overTokenLimit)
         if (entry != null && entry in entries) {
-            entry.row = entry.row.copy(details = details, status = stored(status))
+            entry.row = entry.row.copy(details = details, status = stored(status), overTokenLimit = overTokenLimit)
         }
         return row
     }
@@ -365,6 +365,7 @@ internal class TranscriptLedger(
                     row.summary,
                     row.details,
                     toolStatus(row.status),
+                    row.overTokenLimit,
                 )
             StoredRow.THINKING ->
                 transcript.addToolCall("", "thinking", row.summary, row.details, ChatTranscript.ToolStatus.DONE)

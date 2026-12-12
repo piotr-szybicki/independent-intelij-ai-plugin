@@ -22,7 +22,6 @@ object WorkspaceConfigurationMerger {
             provider.copy(
                 thinking = pref.thinking.takeIf { it.isNotBlank() }?.let(ThinkingMode::parse) ?: provider.thinking,
                 effort = pref.effort.takeIf { it.isNotBlank() }?.let(Effort::parse) ?: provider.effort,
-                maxTokens = pref.maxTokens.takeIf { it >= 1 } ?: provider.maxTokens,
                 contextWindowTokens = pref.contextWindowTokens.takeIf { it >= 0 } ?: provider.contextWindowTokens,
                 requestTimeoutSeconds = pref.requestTimeoutSeconds.takeIf { it >= 1 } ?: provider.requestTimeoutSeconds,
             )

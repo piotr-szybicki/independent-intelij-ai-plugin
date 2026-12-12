@@ -8,18 +8,6 @@ import com.google.gson.JsonObject
 import com.intellij.openapi.diagnostic.Logger
 
 internal object ToolBatchRunner {
-    data class Overrun(
-        val name: String,
-        val toolUseId: String,
-        val output: String,
-        val tokens: Int,
-    )
-
-    data class BatchResult(
-        val toolResults: JsonArray,
-        val overruns: List<Overrun>,
-    )
-
     data class Context(
         val conversationId: String,
         val requestId: String,
@@ -37,9 +25,8 @@ internal object ToolBatchRunner {
     fun execute(
         context: Context,
         toolUseBlocks: List<JsonElement>,
-    ): BatchResult {
+    ): JsonArray {
         val toolResults = JsonArray()
-        val overruns = mutableListOf<Overrun>()
 
         for ((ordinal, block) in toolUseBlocks.withIndex()) {
             val obj = block.asJsonObject
@@ -49,29 +36,31 @@ internal object ToolBatchRunner {
             val call = AICodingAgent.ToolCallId(context.requestId, toolUseId)
 
             val startedAt = System.currentTimeMillis()
-            val (initialOutcome, resultText) = invokeTool(context, call, toolName, input)
+            val (outcome, resultText) = invokeTool(context, call, toolName, input)
             val elapsed = System.currentTimeMillis() - startedAt
 
             val resultTokens = TokenCounter.count(resultText)
-            val outcome =
-                evaluateOutcome(context, initialOutcome, toolName, toolUseId, resultText, resultTokens, overruns)
+            val produced =
+                outcome == AICodingAgent.ToolOutcome.OK || outcome == AICodingAgent.ToolOutcome.FAILED
+            val overTokenLimit =
+                context.checkToolOutputTokens && produced && resultTokens > context.maxToolOutputTokens
+            if (overTokenLimit) {
+                log.info(
+                    "Tool '$toolName' returned $resultTokens tokens, over the " +
+                        "${context.maxToolOutputTokens}-token limit",
+                )
+            }
 
-            context.listener.onToolCall(call, toolName, input, resultText, outcome)
+            context.listener.onToolCall(call, toolName, input, resultText, outcome, overTokenLimit)
             recordCall(
                 context,
                 ExecutedCall(ordinal, toolUseId, toolName, input, resultText, outcome, resultTokens, elapsed),
             )
 
-            val wireContent =
-                if (outcome == AICodingAgent.ToolOutcome.TOO_LARGE) {
-                    withheldResult(resultTokens, context.maxToolOutputTokens)
-                } else {
-                    resultText
-                }
-            toolResults.add(toolResultObject(toolUseId, wireContent))
+            toolResults.add(toolResultObject(toolUseId, resultText))
         }
 
-        return BatchResult(toolResults, overruns)
+        return toolResults
     }
 
     fun answerDanglingToolUse(history: MutableList<ChatMessage>) {
@@ -122,28 +111,6 @@ internal object ToolBatchRunner {
         }
     }
 
-    private fun evaluateOutcome(
-        context: Context,
-        initialOutcome: AICodingAgent.ToolOutcome,
-        toolName: String,
-        toolUseId: String,
-        resultText: String,
-        resultTokens: Int,
-        overruns: MutableList<Overrun>,
-    ): AICodingAgent.ToolOutcome {
-        val produced =
-            initialOutcome == AICodingAgent.ToolOutcome.OK || initialOutcome == AICodingAgent.ToolOutcome.FAILED
-        if (context.checkToolOutputTokens && produced && resultTokens > context.maxToolOutputTokens) {
-            log.info(
-                "Tool '$toolName' returned $resultTokens tokens, over the " +
-                    "${context.maxToolOutputTokens}-token limit: withholding it",
-            )
-            overruns += Overrun(toolName, toolUseId, resultText, resultTokens)
-            return AICodingAgent.ToolOutcome.TOO_LARGE
-        }
-        return initialOutcome
-    }
-
     private data class ExecutedCall(
         val ordinal: Int,
         val toolUseId: String,
@@ -186,13 +153,4 @@ internal object ToolBatchRunner {
             addProperty("tool_use_id", toolUseId)
             addProperty("content", content)
         }
-
-    private fun withheldResult(
-        tokens: Int,
-        limit: Int,
-    ): String =
-        "This tool ran, but its output was not sent: it came to $tokens tokens, over the " +
-            "$limit-token limit on a single tool result. The user has seen the output in the " +
-            "IDE; you have not. Ask for less of it next time -- a narrower path, a line range, " +
-            "a stricter filter -- rather than repeating the call as it was."
 }

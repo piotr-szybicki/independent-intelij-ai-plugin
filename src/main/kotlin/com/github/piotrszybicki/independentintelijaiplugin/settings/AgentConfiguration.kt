@@ -18,7 +18,6 @@ data class AgentConfiguration(
     val protocol: WireProtocol,
     val thinking: ThinkingMode,
     val effort: Effort,
-    val maxTokens: Int,
     val contextWindowTokens: Int,
     val requestTimeoutSeconds: Int,
     val apiVersion: String,
@@ -53,7 +52,6 @@ data class AgentConfiguration(
             addProperty(PROTOCOL, protocol.wireName)
             addProperty(THINKING, thinking.fileName)
             addProperty(EFFORT, effort.fileName)
-            addProperty(MAX_TOKENS, maxTokens)
             addProperty(CONTEXT_WINDOW, contextWindowTokens)
             addProperty(REQUEST_TIMEOUT, requestTimeoutSeconds)
             add(
@@ -105,7 +103,6 @@ data class AgentConfiguration(
         const val DEFAULT_MODEL = "claude-sonnet-5"
         const val DEFAULT_ENDPOINT_URL = "https://api.anthropic.com/v1/messages"
         const val DEFAULT_API_VERSION = "2023-06-01"
-        const val DEFAULT_MAX_TOKENS = 8000
         const val DEFAULT_CONTEXT_WINDOW = 200_000
 
         const val DEFAULT_REQUEST_TIMEOUT_SECONDS = 60
@@ -120,7 +117,6 @@ data class AgentConfiguration(
         private const val PROTOCOL = "protocol"
         private const val THINKING = "thinking"
         private const val EFFORT = "effort"
-        private const val MAX_TOKENS = "max-tokens"
         private const val CONTEXT_WINDOW = "context-window"
         private const val REQUEST_TIMEOUT = "request-timeout-seconds"
         private const val CUSTOMIZATIONS = "additional-customizations"
@@ -138,7 +134,6 @@ data class AgentConfiguration(
                 protocol = WireProtocol.ANTHROPIC_MESSAGES,
                 thinking = ThinkingMode.ADAPTIVE,
                 effort = Effort.MEDIUM,
-                maxTokens = DEFAULT_MAX_TOKENS,
                 contextWindowTokens = DEFAULT_CONTEXT_WINDOW,
                 requestTimeoutSeconds = DEFAULT_REQUEST_TIMEOUT_SECONDS,
                 apiVersion = DEFAULT_API_VERSION,
@@ -158,7 +153,6 @@ data class AgentConfiguration(
                     protocol = WireProtocol.OPENAI_RESPONSES,
                     thinking = ThinkingMode.ADAPTIVE,
                     effort = Effort.MEDIUM,
-                    maxTokens = DEFAULT_MAX_TOKENS,
                     contextWindowTokens = DEFAULT_CONTEXT_WINDOW,
                     requestTimeoutSeconds = DEFAULT_REQUEST_TIMEOUT_SECONDS,
                     apiVersion = "",
@@ -174,7 +168,6 @@ data class AgentConfiguration(
                     protocol = WireProtocol.OPENAI_CHAT_COMPLETIONS,
                     thinking = ThinkingMode.PROVIDER_DEFAULT,
                     effort = Effort.PROVIDER_DEFAULT,
-                    maxTokens = DEFAULT_MAX_TOKENS,
                     contextWindowTokens = 32_000,
                     requestTimeoutSeconds = 300,
                     apiVersion = "",
@@ -310,7 +303,6 @@ data class AgentConfiguration(
                 protocol = protocol,
                 thinking = thinking,
                 effort = effort,
-                maxTokens = entry.int(name, MAX_TOKENS, DEFAULT_MAX_TOKENS, minimum = 1),
                 contextWindowTokens = entry.int(name, CONTEXT_WINDOW, DEFAULT_CONTEXT_WINDOW, minimum = 0),
                 requestTimeoutSeconds = entry.int(name, REQUEST_TIMEOUT, DEFAULT_REQUEST_TIMEOUT_SECONDS, minimum = 1),
                 apiVersion =

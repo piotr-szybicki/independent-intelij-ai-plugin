@@ -128,7 +128,6 @@ class AgentConfigurationTest {
 
         assertEquals(ThinkingMode.ADAPTIVE, configuration.thinking)
         assertEquals(Effort.MEDIUM, configuration.effort)
-        assertEquals(AgentConfiguration.DEFAULT_MAX_TOKENS, configuration.maxTokens)
         assertEquals(AgentConfiguration.DEFAULT_CONTEXT_WINDOW, configuration.contextWindowTokens)
         assertEquals(AgentConfiguration.DEFAULT_REQUEST_TIMEOUT_SECONDS, configuration.requestTimeoutSeconds)
     }
@@ -161,7 +160,6 @@ class AgentConfigurationTest {
 
         assertEquals(ThinkingMode.OFF, configuration.thinking)
         assertEquals(Effort.XHIGH, configuration.effort)
-        assertEquals(32000, configuration.maxTokens)
         assertEquals(0, configuration.contextWindowTokens)
     }
 
@@ -189,16 +187,6 @@ class AgentConfigurationTest {
               "name": "One", "default-model": "m", "url": "https://x/v1/messages", "token": "t",
               "request-timeout-seconds": 0
             }]
-            """.trimIndent()
-
-        assertThrows(AgentConfigurationException::class.java) { AgentConfiguration.parseAll(zero) }
-    }
-
-    @Test
-    fun `refuses a reply limit below one`() {
-        val zero =
-            """
-            [{"name": "One", "default-model": "m", "url": "https://x/v1/messages", "token": "t", "max-tokens": 0}]
             """.trimIndent()
 
         assertThrows(AgentConfigurationException::class.java) { AgentConfiguration.parseAll(zero) }

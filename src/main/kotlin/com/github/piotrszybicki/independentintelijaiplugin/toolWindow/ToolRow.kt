@@ -10,11 +10,9 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
 import java.awt.Cursor
-import java.awt.FlowLayout
 import java.awt.datatransfer.StringSelection
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
-import java.util.Locale
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
@@ -24,6 +22,7 @@ internal class ToolRow(
     private val summary: String,
     private var details: String,
     status: ChatTranscript.ToolStatus,
+    private var overTokenLimit: Boolean = false,
 ) : ChatRow(BorderLayout()),
     ChatTranscript.RunningTool {
     private val chevron = JBLabel(AllIcons.General.ChevronRight)
@@ -47,12 +46,6 @@ internal class ToolRow(
     private var detailsLoaded = false
     private var availableWidth = -1
 
-    private val approvals =
-        JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
-            isOpaque = false
-            isVisible = false
-        }
-
     private val liveConsoleContainer =
         JPanel(BorderLayout()).apply {
             isOpaque = false
@@ -61,14 +54,13 @@ internal class ToolRow(
 
     private var liveConsole: LiveConsolePanel? = null
 
-    private var approveButton: CardButton? = null
-
     private val card =
         RoundedPanel(
             BorderLayout(0, JBUI.scale(2)),
             arc = { ChatMetrics.smallArc },
             fill = { if (hovered) ChatColors.cardHover else ChatColors.card },
-            stroke = { ChatColors.cardBorder },
+            stroke = { if (overTokenLimit) ChatColors.error else ChatColors.cardBorder },
+            strokeWidth = { if (overTokenLimit) JBUI.scale(2).toFloat() else 1f },
         ).apply {
             border = JBUI.Borders.empty(JBUI.scale(5), JBUI.scale(7))
         }
@@ -115,7 +107,6 @@ internal class ToolRow(
             JPanel(VerticalLayout(JBUI.scale(4), VerticalLayout.FILL)).apply {
                 isOpaque = false
                 add(liveConsoleContainer)
-                add(approvals)
             }
 
         card.add(header, BorderLayout.NORTH)
@@ -148,7 +139,6 @@ internal class ToolRow(
         if (
             component === detailPane ||
             component === copyButton ||
-            component === approvals ||
             component === liveConsoleContainer
         ) {
             return
@@ -160,52 +150,16 @@ internal class ToolRow(
     override fun finish(
         details: String,
         status: ChatTranscript.ToolStatus,
+        overTokenLimit: Boolean,
     ) {
         this.details = details
+        this.overTokenLimit = overTokenLimit
         detailsLoaded = false
         liveConsole?.finish()
         if (expanded) loadDetails()
         setStatus(status)
         revalidate()
         repaint()
-    }
-
-    override fun offerApproval(
-        tokens: Int,
-        limit: Int,
-        onApprove: () -> Boolean,
-        onEdit: (() -> Unit)?,
-    ) {
-        if (approveButton != null) return
-
-        val approve =
-            CardButton(
-                "Approve output",
-                "Send all ${"%,d".format(Locale.ROOT, tokens)} tokens of this output to the model as $toolName's " +
-                    "result, over the ${"%,d".format(Locale.ROOT, limit)}-token limit",
-            ) {
-                if (onApprove()) approveButton?.settle("Approved")
-            }
-        approveButton = approve
-        approvals.add(approve.component)
-
-        onEdit?.let { edit ->
-            approvals.add(
-                CardButton(
-                    "Edit",
-                    "Open the output in an editor and cut it down; Approve then sends your version",
-                    edit,
-                ).component,
-            )
-        }
-
-        approvals.isVisible = true
-        revalidate()
-        repaint()
-    }
-
-    override fun closeApproval(label: String) {
-        approveButton?.settle(label)
     }
 
     override fun attachLiveConsole(

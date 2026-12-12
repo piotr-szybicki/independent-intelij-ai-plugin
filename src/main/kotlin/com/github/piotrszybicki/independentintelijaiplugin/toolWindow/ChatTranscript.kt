@@ -17,7 +17,6 @@ import javax.swing.SwingUtilities
 internal class ChatTranscript(
     private val project: Project,
     onCancel: () -> Unit,
-    private val onContinue: () -> Unit = {},
     private val onSideChat: (String) -> Unit = {},
 ) : TranscriptMessages,
     TranscriptFailure,
@@ -85,16 +84,8 @@ internal class ChatTranscript(
         fun finish(
             details: String,
             status: ToolStatus,
+            overTokenLimit: Boolean = false,
         )
-
-        fun offerApproval(
-            tokens: Int,
-            limit: Int,
-            onApprove: () -> Boolean,
-            onEdit: (() -> Unit)?,
-        )
-
-        fun closeApproval(label: String)
 
         fun attachLiveConsole(
             pid: Long,
@@ -195,7 +186,8 @@ internal class ChatTranscript(
         summary: String,
         details: String,
         status: ToolStatus,
-    ): RunningTool = ToolRow(name, summary, details, status).also { intoToolGroup(requestId, it) }
+        overTokenLimit: Boolean,
+    ): RunningTool = ToolRow(name, summary, details, status, overTokenLimit).also { intoToolGroup(requestId, it) }
 
     override fun startToolCall(
         requestId: String,
@@ -208,12 +200,6 @@ internal class ChatTranscript(
         currentTurn = null
         pendingCost = null
         closeToolGroup()
-    }
-
-    override fun setTurnContinuable(offered: Boolean) {
-        (currentTurn ?: lastTurn)?.setContinuable(offered)
-        content.revalidate()
-        content.repaint()
     }
 
     override fun setTurnCost(
@@ -249,7 +235,6 @@ internal class ChatTranscript(
                 AiTurnRow(
                     row,
                     onExport = { markdown -> TranscriptExport.save(project, markdown) },
-                    onContinue = onContinue,
                     onReturn = onReturnSummary,
                 ).also { fresh ->
                     currentTurn = fresh

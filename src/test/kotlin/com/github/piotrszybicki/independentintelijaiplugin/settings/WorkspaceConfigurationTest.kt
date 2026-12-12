@@ -28,7 +28,6 @@ class WorkspaceConfigurationTest {
                             providerName = "Anthropic Claude",
                             thinking = ThinkingMode.OFF.fileName,
                             effort = Effort.HIGH.fileName,
-                            maxTokens = 16000,
                             contextWindowTokens = 128000,
                             requestTimeoutSeconds = 120,
                         ),
@@ -103,7 +102,6 @@ class WorkspaceConfigurationTest {
                             providerName = "Anthropic Claude",
                             thinking = ThinkingMode.OFF.fileName,
                             effort = Effort.MAX.fileName,
-                            maxTokens = 12_000,
                             contextWindowTokens = 100_000,
                             requestTimeoutSeconds = 90,
                         ),
@@ -117,7 +115,6 @@ class WorkspaceConfigurationTest {
         assertEquals(base.extraHeaders, merged.extraHeaders)
         assertEquals(ThinkingMode.OFF, merged.thinking)
         assertEquals(Effort.MAX, merged.effort)
-        assertEquals(12_000, merged.maxTokens)
         assertEquals(100_000, merged.contextWindowTokens)
         assertEquals(90, merged.requestTimeoutSeconds)
     }

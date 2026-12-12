@@ -66,7 +66,6 @@ object WorkspaceConfigurationExport {
                     providerName = orNull(it.providerName).orEmpty(),
                     thinking = orNull(it.thinking).orEmpty(),
                     effort = orNull(it.effort).orEmpty(),
-                    maxTokens = it.maxTokens,
                     contextWindowTokens = it.contextWindowTokens,
                     requestTimeoutSeconds = it.requestTimeoutSeconds,
                 )
