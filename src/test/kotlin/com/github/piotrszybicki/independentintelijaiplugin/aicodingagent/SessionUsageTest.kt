@@ -18,8 +18,20 @@ class SessionUsageTest {
 
     @Test
     fun `adding a reported usage accumulates every counter and counts the request`() {
-        val first = AICodingAgentUsage(input_tokens = 10, output_tokens = 5, cache_creation_input_tokens = 20, cache_read_input_tokens = 70)
-        val second = AICodingAgentUsage(input_tokens = 1, output_tokens = 2, cache_creation_input_tokens = 3, cache_read_input_tokens = 4)
+        val first =
+            AICodingAgentUsage(
+                input_tokens = 10,
+                output_tokens = 5,
+                cache_creation_input_tokens = 20,
+                cache_read_input_tokens = 70,
+            )
+        val second =
+            AICodingAgentUsage(
+                input_tokens = 1,
+                output_tokens = 2,
+                cache_creation_input_tokens = 3,
+                cache_read_input_tokens = 4,
+            )
 
         val total = SessionUsage() + first + second
 
