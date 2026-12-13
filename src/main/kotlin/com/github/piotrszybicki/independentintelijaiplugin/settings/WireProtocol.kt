@@ -6,18 +6,6 @@ enum class WireProtocol(
     val wireName: String,
     private val aliases: List<String>,
 ) {
-    ANTHROPIC_MESSAGES(
-        "Anthropic Messages (Anthropic, Bedrock/Vertex gateways)",
-        "/messages",
-        "anthropic-messages",
-        listOf("anthropic", "messages"),
-    ),
-    OPENAI_CHAT_COMPLETIONS(
-        "OpenAI Chat Completions (Azure, OpenRouter, vLLM, Ollama)",
-        "/chat/completions",
-        "openai-chat-completions",
-        listOf("chat-completions", "completions"),
-    ),
     OPENAI_RESPONSES(
         "OpenAI Responses (OpenAI, Microsoft Foundry)",
         "/responses",

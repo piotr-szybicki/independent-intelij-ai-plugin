@@ -6,13 +6,13 @@ import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 
 class TavilyResponseTest {
     private class FakeConnection(
         private val success: String,
         private val failure: String?,
-    ) : HttpURLConnection(URL("https://example.com")) {
+    ) : HttpURLConnection(URI("https://example.com").toURL()) {
         override fun connect() = Unit
 
         override fun disconnect() = Unit
