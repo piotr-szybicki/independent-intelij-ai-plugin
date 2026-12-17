@@ -12,12 +12,6 @@ data class ProviderProfile(
         private val KNOWN_HOSTS =
             listOf(
                 KnownHost(
-                    displayName = "the Anthropic API",
-                    hosts = listOf("anthropic.com"),
-                    authScheme = AuthScheme.X_API_KEY,
-                    protocol = WireProtocol.ANTHROPIC_MESSAGES,
-                ),
-                KnownHost(
                     displayName = "Microsoft Foundry",
                     hosts = listOf("services.ai.azure.com", "openai.azure.com", "cognitiveservices.azure.com"),
                     authScheme = AuthScheme.BEARER,
@@ -48,9 +42,7 @@ data class ProviderProfile(
 
         fun defaultThinking(protocol: WireProtocol): ThinkingMode =
             when (protocol) {
-                WireProtocol.ANTHROPIC_MESSAGES -> ThinkingMode.ADAPTIVE
                 WireProtocol.OPENAI_RESPONSES -> ThinkingMode.ADAPTIVE
-                WireProtocol.OPENAI_CHAT_COMPLETIONS -> ThinkingMode.PROVIDER_DEFAULT
             }
     }
 

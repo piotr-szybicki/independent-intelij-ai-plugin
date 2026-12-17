@@ -10,7 +10,6 @@ data class AICodingAgentEndpoint(
     val token: String,
     val authScheme: AuthScheme,
     val protocol: WireProtocol,
-    val apiVersion: String,
     val extraHeaders: Map<String, String>,
     val requestTimeoutSeconds: Int = AgentConfiguration.DEFAULT_REQUEST_TIMEOUT_SECONDS,
     val configurationName: String = "",
@@ -19,9 +18,6 @@ data class AICodingAgentEndpoint(
     fun headers(): Map<String, String> =
         buildMap {
             put("content-type", "application/json")
-            if (protocol == WireProtocol.ANTHROPIC_MESSAGES && apiVersion.isNotBlank()) {
-                put("anthropic-version", apiVersion)
-            }
             putAll(extraHeaders)
             put(authScheme.headerName, authScheme.headerValue(token))
         }
@@ -48,6 +44,16 @@ data class AICodingAgentEndpoint(
         }
         if (uri.host.isNullOrBlank()) return "the endpoint URL has no host: $url"
 
+        val path =
+            uri.path
+                .orEmpty()
+                .trimEnd('/')
+                .lowercase()
+        UNSUPPORTED_PATH_SUFFIXES.firstOrNull { path.endsWith(it) }?.let {
+            return "the endpoint URL ends in $it, but only the OpenAI Responses API (…/responses) is supported" +
+                " -- change the \"url\" of this entry in ${AgentConfiguration.FILE_NAME}"
+        }
+
         val implied = WireProtocol.impliedBy(uri.path.orEmpty())
         if (implied != null && implied != protocol) {
             return "the endpoint URL looks like a ${implied.displayName.substringBefore(" (")} " +
@@ -58,13 +64,14 @@ data class AICodingAgentEndpoint(
     }
 
     companion object {
+        private val UNSUPPORTED_PATH_SUFFIXES = listOf("/chat/completions", "/messages")
+
         fun from(configuration: AgentConfiguration): AICodingAgentEndpoint =
             AICodingAgentEndpoint(
                 url = configuration.url,
                 token = configuration.resolvedToken,
                 authScheme = configuration.authScheme,
                 protocol = configuration.protocol,
-                apiVersion = configuration.apiVersion.trim(),
                 extraHeaders = configuration.extraHeaders,
                 requestTimeoutSeconds = configuration.requestTimeoutSeconds,
                 configurationName = configuration.name,

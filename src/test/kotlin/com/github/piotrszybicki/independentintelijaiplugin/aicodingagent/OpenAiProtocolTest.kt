@@ -18,285 +18,6 @@ class OpenAiProtocolTest {
         )
 
     @Test
-    fun `sends the cap under the name the reasoning models accept`() {
-        val body = OpenAiProtocol.chatCompletionsRequest("gpt-5", 4096, null, listOf(user("hi")), emptyList())
-
-        assertEquals(4096, body.get("max_completion_tokens").asInt)
-        assertFalse("max_tokens is rejected outright by the reasoning models", body.has("max_tokens"))
-    }
-
-    @Test
-    fun `puts the system prompt in the first message`() {
-        val body = OpenAiProtocol.chatCompletionsRequest("gpt-5", 100, "be brief", listOf(user("hi")), emptyList())
-
-        val first = body.getAsJsonArray("messages")[0].asJsonObject
-        assertEquals("system", first.get("role").asString)
-        assertEquals("be brief", first.get("content").asString)
-    }
-
-    @Test
-    fun `turns a tool_use block into a tool_call with its arguments as a string`() {
-        val body =
-            OpenAiProtocol.chatCompletionsRequest(
-                "gpt-5",
-                100,
-                null,
-                listOf(user("go"), assistantToolUse("call_1", "read_project_file", """{"path":"a.kt"}""")),
-                listOf(tool),
-            )
-
-        val assistant = body.getAsJsonArray("messages").last().asJsonObject
-        assertEquals("assistant", assistant.get("role").asString)
-        assertTrue("a turn that was only a tool call still needs the key", assistant.get("content").isJsonNull)
-
-        val call = assistant.getAsJsonArray("tool_calls")[0].asJsonObject
-        assertEquals("call_1", call.get("id").asString)
-        assertEquals("function", call.get("type").asString)
-        assertEquals("read_project_file", call.getAsJsonObject("function").get("name").asString)
-        assertEquals(
-            JsonParser.parseString("""{"path":"a.kt"}"""),
-            JsonParser.parseString(call.getAsJsonObject("function").get("arguments").asString),
-        )
-    }
-
-    @Test
-    fun `emits tool results before the text they were merged with`() {
-        val mixed =
-            ChatMessage(
-                "user",
-                JsonArray().apply {
-                    add(toolResultBlock("call_1", "ok"))
-                    add(textBlock("and also do this"))
-                },
-            )
-
-        val body = OpenAiProtocol.chatCompletionsRequest("gpt-5", 100, null, listOf(mixed), emptyList())
-
-        val messages = body.getAsJsonArray("messages")
-        assertEquals("tool", messages[0].asJsonObject.get("role").asString)
-        assertEquals("call_1", messages[0].asJsonObject.get("tool_call_id").asString)
-        assertEquals("ok", messages[0].asJsonObject.get("content").asString)
-        assertEquals("user", messages[1].asJsonObject.get("role").asString)
-        assertEquals("and also do this", messages[1].asJsonObject.get("content").asString)
-    }
-
-    @Test
-    fun `nests a tool definition under function`() {
-        val body = OpenAiProtocol.chatCompletionsRequest("gpt-5", 100, null, listOf(user("hi")), listOf(tool))
-
-        val declared = body.getAsJsonArray("tools")[0].asJsonObject
-        assertEquals("function", declared.get("type").asString)
-        assertEquals("read_project_file", declared.getAsJsonObject("function").get("name").asString)
-        assertEquals(
-            "object",
-            declared
-                .getAsJsonObject("function")
-                .getAsJsonObject("parameters")
-                .get("type")
-                .asString,
-        )
-    }
-
-    @Test
-    fun `names the conversation so the cached prefix can be found again`() {
-        val body =
-            OpenAiProtocol.chatCompletionsRequest(
-                "gpt-5",
-                100,
-                "be brief",
-                listOf(user("hi")),
-                listOf(tool),
-                cacheKey = "chat-1",
-            )
-
-        assertEquals("chat-1", body.get("prompt_cache_key").asString)
-    }
-
-    @Test
-    fun `leaves the cache key out when there is no conversation to name`() {
-        val blank =
-            OpenAiProtocol.chatCompletionsRequest(
-                "gpt-5",
-                100,
-                null,
-                listOf(user("hi")),
-                emptyList(),
-                cacheKey = "",
-            )
-        val absent = OpenAiProtocol.chatCompletionsRequest("gpt-5", 100, null, listOf(user("hi")), emptyList())
-
-        assertFalse(blank.has("prompt_cache_key"))
-        assertFalse(absent.has("prompt_cache_key"))
-    }
-
-    @Test
-    fun `drops a thinking block rather than sending it on`() {
-        val thinking =
-            ChatMessage(
-                "assistant",
-                JsonArray().apply {
-                    add(
-                        JsonObject().apply {
-                            addProperty("type", "thinking")
-                            addProperty("thinking", "hmm")
-                        },
-                    )
-                    add(textBlock("done"))
-                },
-            )
-
-        val body = OpenAiProtocol.chatCompletionsRequest("gpt-5", 100, null, listOf(thinking), emptyList())
-
-        assertEquals(
-            "done",
-            body
-                .getAsJsonArray("messages")[0]
-                .asJsonObject
-                .get("content")
-                .asString,
-        )
-    }
-
-    @Test
-    fun `reads text and tool calls out of a choice`() {
-        val turn =
-            OpenAiProtocol.parseChatCompletions(
-                json(
-                    """
-            {"choices":[{"finish_reason":"tool_calls","message":{"content":"looking","tool_calls":[
-              {"id":"call_1","type":"function","function":{"name":"read_project_file","arguments":"{\"path\":\"a.kt\"}"}}
-            ]}}]}
-        """,
-                ),
-            )
-
-        assertEquals("tool_use", turn.stopReason)
-        assertEquals(
-            "text",
-            turn.content[0]
-                .asJsonObject
-                .get("type")
-                .asString,
-        )
-        assertEquals(
-            "looking",
-            turn.content[0]
-                .asJsonObject
-                .get("text")
-                .asString,
-        )
-
-        val call = turn.content[1].asJsonObject
-        assertEquals("tool_use", call.get("type").asString)
-        assertEquals("call_1", call.get("id").asString)
-        assertEquals("read_project_file", call.get("name").asString)
-        assertEquals("a.kt", call.getAsJsonObject("input").get("path").asString)
-    }
-
-    @Test
-    fun `maps a length finish reason onto the one the agent acts on`() {
-        val turn =
-            OpenAiProtocol.parseChatCompletions(
-                json("""{"choices":[{"finish_reason":"length","message":{"content":"half a sen"}}]}"""),
-            )
-
-        assertEquals("max_tokens", turn.stopReason)
-    }
-
-    @Test
-    fun `infers tool use from the content when the server says stop anyway`() {
-        val turn =
-            OpenAiProtocol.parseChatCompletions(
-                json(
-                    """
-            {"choices":[{"finish_reason":"stop","message":{"content":null,"tool_calls":[
-              {"id":"call_1","type":"function","function":{"name":"read_project_file","arguments":"{}"}}
-            ]}}]}
-        """,
-                ),
-            )
-
-        assertEquals("tool_use", turn.stopReason)
-        assertEquals(1, turn.content.size())
-    }
-
-    @Test
-    fun `takes the cached tokens out of the input count`() {
-        val turn =
-            OpenAiProtocol.parseChatCompletions(
-                json(
-                    """
-            {"choices":[{"finish_reason":"stop","message":{"content":"hi"}}],
-             "usage":{"prompt_tokens":120,"completion_tokens":7,"prompt_tokens_details":{"cached_tokens":64}}}
-        """,
-                ),
-            )
-
-        assertEquals(56, turn.usage?.input_tokens)
-        assertEquals(7, turn.usage?.output_tokens)
-        assertEquals(64, turn.usage?.cache_read_input_tokens)
-        assertEquals(120, turn.usage?.input_tokens!! + turn.usage.cache_read_input_tokens)
-    }
-
-    @Test
-    fun `never reports a negative input count`() {
-        val turn =
-            OpenAiProtocol.parseChatCompletions(
-                json(
-                    """
-            {"choices":[{"finish_reason":"stop","message":{"content":"hi"}}],
-             "usage":{"prompt_tokens":8,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":64}}}
-        """,
-                ),
-            )
-
-        assertEquals(0, turn.usage?.input_tokens)
-    }
-
-    @Test
-    fun `survives a usage block whose details are JSON null`() {
-        val turn =
-            OpenAiProtocol.parseChatCompletions(
-                json(
-                    """
-            {"choices":[{"finish_reason":"stop","message":{"content":"hi"}}],
-             "usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":null}}
-        """,
-                ),
-            )
-
-        assertEquals(0, turn.usage?.cache_read_input_tokens)
-    }
-
-    @Test
-    fun `reads truncated arguments as empty rather than failing the turn`() {
-        val turn =
-            OpenAiProtocol.parseChatCompletions(
-                json(
-                    """
-            {"choices":[{"finish_reason":"length","message":{"tool_calls":[
-              {"id":"call_1","type":"function","function":{"name":"read_project_file","arguments":"{\"path\":\"a"}}
-            ]}}]}
-        """,
-                ),
-            )
-
-        assertEquals(
-            0,
-            turn.content[0]
-                .asJsonObject
-                .getAsJsonObject("input")
-                .size(),
-        )
-    }
-
-    @Test
-    fun `reports a response with no choices rather than returning nothing`() {
-        val failure = runCatching { OpenAiProtocol.parseChatCompletions(json("""{"id":"x"}""")) }
-        assertTrue(failure.exceptionOrNull() is AICodingAgentApiException)
-    }
-
-    @Test
     fun `sends the conversation as input, not messages`() {
         val body = OpenAiProtocol.responsesRequest("gpt-5", 100, "be brief", listOf(user("hi")), emptyList())
 
@@ -490,14 +211,45 @@ class OpenAiProtocolTest {
     }
 
     @Test
+    fun `drops a thinking block rather than sending it on`() {
+        val thinking =
+            ChatMessage(
+                "assistant",
+                JsonArray().apply {
+                    add(
+                        JsonObject().apply {
+                            addProperty("type", "thinking")
+                            addProperty("thinking", "hmm")
+                        },
+                    )
+                    add(textBlock("done"))
+                },
+            )
+
+        val body = OpenAiProtocol.responsesRequest("gpt-5", 100, null, listOf(thinking), emptyList())
+
+        val input = body.getAsJsonArray("input")
+        assertEquals(1, input.size())
+        assertEquals(
+            "done",
+            input[0]
+                .asJsonObject
+                .getAsJsonArray("content")[0]
+                .asJsonObject
+                .get("text")
+                .asString,
+        )
+    }
+
+    @Test
     fun `a call id parsed out of a response comes back on the answer`() {
         val turn =
-            OpenAiProtocol.parseChatCompletions(
+            OpenAiProtocol.parseResponses(
                 json(
                     """
-            {"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[
-              {"id":"call_xyz","type":"function","function":{"name":"read_project_file","arguments":"{}"}}
-            ]}}]}
+            {"status":"completed","output":[
+              {"type":"function_call","id":"fc_1","call_id":"call_xyz","name":"read_project_file","arguments":"{}"}
+            ]}
         """,
                 ),
             )
@@ -507,20 +259,14 @@ class OpenAiProtocolTest {
                 ChatMessage("assistant", turn.content),
                 ChatMessage("user", JsonArray().apply { add(toolResultBlock("call_xyz", "ok")) }),
             )
-        val body = OpenAiProtocol.chatCompletionsRequest("gpt-5", 100, null, history, emptyList())
+        val body = OpenAiProtocol.responsesRequest("gpt-5", 100, null, history, emptyList())
 
-        val messages = body.getAsJsonArray("messages")
-        assertEquals(
-            "call_xyz",
-            messages[0]
-                .asJsonObject
-                .getAsJsonArray("tool_calls")[0]
-                .asJsonObject
-                .get("id")
-                .asString,
-        )
-        assertEquals("call_xyz", messages[1].asJsonObject.get("tool_call_id").asString)
-        assertNull(messages[1].asJsonObject.get("id"))
+        val input = body.getAsJsonArray("input")
+        assertEquals("function_call", input[0].asJsonObject.get("type").asString)
+        assertEquals("call_xyz", input[0].asJsonObject.get("call_id").asString)
+        assertEquals("function_call_output", input[1].asJsonObject.get("type").asString)
+        assertEquals("call_xyz", input[1].asJsonObject.get("call_id").asString)
+        assertNull(input[1].asJsonObject.get("id"))
     }
 
     private fun json(raw: String): JsonObject = JsonParser.parseString(raw.trimIndent()).asJsonObject

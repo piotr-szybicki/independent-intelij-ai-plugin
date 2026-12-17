@@ -3,8 +3,6 @@ package com.github.piotrszybicki.independentintelijaiplugin.aicodingagent
 import com.github.piotrszybicki.independentintelijaiplugin.logging.ModelExchangeLog
 import com.github.piotrszybicki.independentintelijaiplugin.logging.ModelTrafficLog
 import com.github.piotrszybicki.independentintelijaiplugin.logging.ModelUsageDatabase
-import com.github.piotrszybicki.independentintelijaiplugin.settings.WireProtocol
-import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -17,14 +15,11 @@ import java.time.Duration
 object AICodingAgentClient {
     private val LOG = ModelTrafficLog
 
-    private val gson = Gson()
     private val httpClient: HttpClient =
         HttpClient
             .newBuilder()
             .connectTimeout(Duration.ofSeconds(30))
             .build()
-
-    private const val ANTHROPIC_DEFAULT_MAX_TOKENS = 8_000
 
     fun sendMessage(
         endpoint: AICodingAgentEndpoint,
@@ -55,44 +50,15 @@ object AICodingAgentClient {
         val repaired = withOrphanedToolUsesAnswered(messages)
 
         val requestBody =
-            when (endpoint.protocol) {
-                WireProtocol.ANTHROPIC_MESSAGES -> {
-                    val effectiveMaxTokens = maxTokens ?: ANTHROPIC_DEFAULT_MAX_TOKENS
-                    gson.toJson(
-                        AICodingAgentRequest(
-                            model,
-                            effectiveMaxTokens,
-                            systemBlocks(system),
-                            withCacheBreakpoints(repaired),
-                            tools.ifEmpty { null },
-                            reasoning.thinkingJson(model, effectiveMaxTokens),
-                            reasoning.outputConfigJson(model),
-                        ),
-                    )
-                }
-
-                WireProtocol.OPENAI_CHAT_COMPLETIONS ->
-                    OpenAiProtocol
-                        .chatCompletionsRequest(
-                            model,
-                            maxTokens,
-                            system,
-                            repaired,
-                            tools,
-                            cacheKey = conversationId,
-                        ).toString()
-
-                WireProtocol.OPENAI_RESPONSES ->
-                    OpenAiProtocol
-                        .responsesRequest(
-                            model,
-                            maxTokens,
-                            system,
-                            repaired,
-                            tools,
-                            cacheKey = conversationId,
-                        ).toString()
-            }
+            OpenAiProtocol
+                .responsesRequest(
+                    model,
+                    maxTokens,
+                    system,
+                    repaired,
+                    tools,
+                    cacheKey = conversationId,
+                ).toString()
         LOG.info("${endpoint.protocol.name} request -> ${endpoint.url}: $requestBody")
         val requestId = ModelExchangeLog.newRequestId()
         ModelExchangeLog.recordRequest(conversationId, requestId, requestBody)
@@ -178,19 +144,7 @@ object AICodingAgentClient {
         }
         if (root == null) throw AICodingAgentApiException("Empty or unrecognised response from ${endpoint.url}")
 
-        val turn =
-            when (endpoint.protocol) {
-                WireProtocol.ANTHROPIC_MESSAGES -> {
-                    val parsed = runCatching { gson.fromJson(root, AICodingAgentResponse::class.java) }.getOrNull()
-                    val content =
-                        parsed?.content
-                            ?: throw AICodingAgentApiException("Empty or unrecognised response from ${endpoint.url}")
-                    AICodingAgentTurn(content, parsed.stop_reason, parsed.usage)
-                }
-
-                WireProtocol.OPENAI_CHAT_COMPLETIONS -> OpenAiProtocol.parseChatCompletions(root)
-                WireProtocol.OPENAI_RESPONSES -> OpenAiProtocol.parseResponses(root)
-            }
+        val turn = OpenAiProtocol.parseResponses(root)
 
         turn.usage?.let {
             LOG.info(
@@ -297,84 +251,5 @@ object AICodingAgentClient {
             obj.get("tool_use_id")?.asString?.let { ids.add(it) }
         }
         return ids
-    }
-
-    private const val LOOKBACK_BLOCKS = 15
-
-    private val CACHEABLE_BLOCK_TYPES = setOf("text", "tool_use", "tool_result", "image", "document")
-
-    private const val ONE_HOUR = "1h"
-    private const val FIVE_MINUTES = "5m"
-
-    private const val SYSTEM_TTL = ONE_HOUR
-    private const val LOOKBACK_TTL = ONE_HOUR
-    private const val TAIL_TTL = FIVE_MINUTES
-
-    private fun ephemeral(ttl: String): JsonObject =
-        JsonObject().apply {
-            addProperty("type", "ephemeral")
-            addProperty("ttl", ttl)
-        }
-
-    private fun systemBlocks(system: String?): JsonArray? {
-        if (system.isNullOrEmpty()) return null
-        val block =
-            JsonObject().apply {
-                addProperty("type", "text")
-                addProperty("text", system)
-                add("cache_control", ephemeral(SYSTEM_TTL))
-            }
-        return JsonArray().apply { add(block) }
-    }
-
-    internal fun withCacheBreakpoints(messages: List<ChatMessage>): List<ChatMessage> {
-        if (messages.isEmpty()) return messages
-
-        val tail = messages.indices.lastOrNull { markableBlock(messages[it]) >= 0 } ?: return messages
-        val marked = mutableMapOf(tail to TAIL_TTL)
-
-        var blocks = 0
-        for (i in tail downTo 0) {
-            blocks += messages[i].content.size()
-            if (i < tail && blocks >= LOOKBACK_BLOCKS && markableBlock(messages[i]) >= 0) {
-                marked[i] = LOOKBACK_TTL
-                break
-            }
-        }
-
-        return messages.mapIndexed { i, message ->
-            marked[i]?.let { withBreakpoint(message, it) } ?: message
-        }
-    }
-
-    private fun markableBlock(message: ChatMessage): Int {
-        val content = message.content
-        for (i in content.size() - 1 downTo 0) {
-            val block = content[i]
-            if (!block.isJsonObject) continue
-            if (block.asJsonObject.get("type")?.asString in CACHEABLE_BLOCK_TYPES) return i
-        }
-        return -1
-    }
-
-    private fun withBreakpoint(
-        message: ChatMessage,
-        ttl: String,
-    ): ChatMessage {
-        val at = markableBlock(message)
-        if (at < 0) return message
-
-        val content = message.content
-        val copy = JsonArray()
-        for (i in 0 until content.size()) {
-            copy.add(
-                if (i == at) {
-                    content[i].deepCopy().asJsonObject.apply { add("cache_control", ephemeral(ttl)) }
-                } else {
-                    content[i]
-                },
-            )
-        }
-        return ChatMessage(message.role, copy)
     }
 }

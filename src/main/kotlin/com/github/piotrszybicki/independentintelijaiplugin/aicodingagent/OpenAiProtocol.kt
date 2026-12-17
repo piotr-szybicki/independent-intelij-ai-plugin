@@ -2,154 +2,10 @@ package com.github.piotrszybicki.independentintelijaiplugin.aicodingagent
 
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
-import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import com.google.gson.JsonPrimitive
 
 internal object OpenAiProtocol {
-    fun chatCompletionsRequest(
-        model: String,
-        maxTokens: Int? = null,
-        system: String?,
-        messages: List<ChatMessage>,
-        tools: List<ToolDefinition>,
-        cacheKey: String? = null,
-    ): JsonObject =
-        JsonObject().apply {
-            addProperty("model", model)
-            maxTokens?.let { addProperty("max_completion_tokens", it) }
-            addCacheKey(cacheKey)
-
-            val out = JsonArray()
-            if (!system.isNullOrEmpty()) {
-                out.add(
-                    JsonObject().apply {
-                        addProperty("role", "system")
-                        addProperty("content", system)
-                    },
-                )
-            }
-
-            for (message in messages) {
-                val parts = split(message)
-
-                for (result in parts.results) {
-                    out.add(
-                        JsonObject().apply {
-                            addProperty("role", "tool")
-                            addProperty("tool_call_id", result.id)
-                            addProperty("content", result.text)
-                        },
-                    )
-                }
-
-                if (message.role == "assistant") {
-                    if (parts.text.isEmpty() && parts.calls.isEmpty()) continue
-                    out.add(
-                        JsonObject().apply {
-                            addProperty("role", "assistant")
-                            add("content", if (parts.text.isEmpty()) JsonNull.INSTANCE else JsonPrimitive(parts.text))
-                            if (parts.calls.isNotEmpty()) {
-                                add(
-                                    "tool_calls",
-                                    JsonArray().apply {
-                                        parts.calls.forEach { call ->
-                                            add(
-                                                JsonObject().apply {
-                                                    addProperty("id", call.id)
-                                                    addProperty("type", "function")
-                                                    add(
-                                                        "function",
-                                                        JsonObject().apply {
-                                                            addProperty("name", call.name)
-                                                            addProperty("arguments", call.arguments.toString())
-                                                        },
-                                                    )
-                                                },
-                                            )
-                                        }
-                                    },
-                                )
-                            }
-                        },
-                    )
-                } else if (parts.text.isNotEmpty()) {
-                    out.add(
-                        JsonObject().apply {
-                            addProperty("role", message.role)
-                            addProperty("content", parts.text)
-                        },
-                    )
-                }
-            }
-            add("messages", out)
-
-            if (tools.isNotEmpty()) {
-                add(
-                    "tools",
-                    JsonArray().apply {
-                        tools.forEach { tool ->
-                            add(
-                                JsonObject().apply {
-                                    addProperty("type", "function")
-                                    add(
-                                        "function",
-                                        JsonObject().apply {
-                                            addProperty("name", tool.name)
-                                            addProperty("description", tool.description)
-                                            add("parameters", tool.input_schema)
-                                        },
-                                    )
-                                },
-                            )
-                        }
-                    },
-                )
-            }
-        }
-
-    fun parseChatCompletions(root: JsonObject): AICodingAgentTurn {
-        val choice =
-            root
-                .array("choices")
-                ?.firstOrNull()
-                ?.takeIf { it.isJsonObject }
-                ?.asJsonObject
-                ?: throw AICodingAgentApiException("The response has no choices: $root")
-        val message =
-            choice.obj("message")
-                ?: throw AICodingAgentApiException("The response's first choice has no message: $root")
-
-        val content = JsonArray()
-        messageText(message.get("content"))?.let { content.add(textBlock(it)) }
-        message.array("tool_calls")?.forEach { call ->
-            if (!call.isJsonObject) return@forEach
-            val obj = call.asJsonObject
-            val function = obj.obj("function") ?: return@forEach
-            content.add(
-                toolUseBlock(
-                    id = obj.string("id"),
-                    name = function.string("name"),
-                    arguments = function.get("arguments"),
-                ),
-            )
-        }
-
-        val usage = root.obj("usage")
-        return AICodingAgentTurn(
-            content,
-            stopReason(choice.string("finish_reason").takeIf { it.isNotEmpty() }, content),
-            usage?.let {
-                uncached(
-                    total = it.int("prompt_tokens"),
-                    cached = it.obj("prompt_tokens_details").int("cached_tokens"),
-                    output = it.int("completion_tokens"),
-                )
-            },
-        )
-    }
-
     fun responsesRequest(
         model: String,
         maxTokens: Int? = null,
@@ -347,17 +203,6 @@ internal object OpenAiProtocol {
 
             else -> content.toString()
         }
-    }
-
-    private fun messageText(element: JsonElement?): String? {
-        if (element == null || element.isJsonNull) return null
-        if (element.isJsonArray) {
-            return element.asJsonArray
-                .mapNotNull { part -> if (part.isJsonObject) textOf(part.asJsonObject.get("text")) else null }
-                .joinToString("\n")
-                .ifEmpty { null }
-        }
-        return textOf(element)
     }
 
     private fun stopReason(

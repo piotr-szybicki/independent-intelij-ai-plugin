@@ -4,7 +4,7 @@
     <name>AICodingAgent</name>
     <vendor>piotr-szybicki</vendor>
     <description><![CDATA[
-        <p><b>AICodingAgent</b> is an AI coding agent chat tool window for IntelliJ IDEA supporting Anthropic Messages and OpenAI Chat Completions / Responses APIs (OpenAI, Azure, Microsoft Foundry, OpenRouter, vLLM, Ollama).</p>
+        <p><b>AICodingAgent</b> is an AI coding agent chat tool window for IntelliJ IDEA supporting the OpenAI Responses API (OpenAI, Azure, Microsoft Foundry).</p>
         <p>Built-in IDE tools cover project navigation, file editing with change review, run and debug sessions, and read-only Git inspection, alongside MCP servers, skills, sub-agents, per-chat provider/model selection, and optional MySQL usage logging.</p>
         <p>Set <code>INTELIJ_AI_SETTINGS</code> to the absolute path of an <code>independent-ai-plugin-settings.json</code> file, restart the IDE, then chat from the tool window. Settings | Tools | AICodingAgent displays the configuration, lets you add MCP servers, reload the file, or test its MySQL connection.</p>
     ]]></description>

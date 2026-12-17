@@ -20,7 +20,6 @@ data class AgentConfiguration(
     val effort: Effort,
     val contextWindowTokens: Int,
     val requestTimeoutSeconds: Int,
-    val apiVersion: String,
     val extraHeaders: Map<String, String>,
 ) {
     val tokenEnvVar: String? get() = EnvironmentToken.variableName(token)
@@ -57,7 +56,6 @@ data class AgentConfiguration(
             add(
                 CUSTOMIZATIONS,
                 JsonObject().apply {
-                    addProperty(API_VERSION, apiVersion)
                     add(
                         EXTRA_HEADERS,
                         JsonObject().apply { extraHeaders.forEach { (key, value) -> addProperty(key, value) } },
@@ -100,9 +98,8 @@ data class AgentConfiguration(
             return path.takeUnless { Files.isDirectory(it) }
         }
 
-        const val DEFAULT_MODEL = "claude-sonnet-5"
-        const val DEFAULT_ENDPOINT_URL = "https://api.anthropic.com/v1/messages"
-        const val DEFAULT_API_VERSION = "2023-06-01"
+        const val DEFAULT_MODEL = "gpt-5"
+        const val DEFAULT_ENDPOINT_URL = "https://api.openai.com/v1/responses"
         const val DEFAULT_CONTEXT_WINDOW = 200_000
 
         const val DEFAULT_REQUEST_TIMEOUT_SECONDS = 60
@@ -120,60 +117,25 @@ data class AgentConfiguration(
         private const val CONTEXT_WINDOW = "context-window"
         private const val REQUEST_TIMEOUT = "request-timeout-seconds"
         private const val CUSTOMIZATIONS = "additional-customizations"
-        private const val API_VERSION = "anthropic-version"
         private const val EXTRA_HEADERS = "extra-headers"
 
         val DEFAULT =
             AgentConfiguration(
-                name = "Anthropic Claude",
+                name = "OpenAI GPT",
                 model = DEFAULT_MODEL,
-                models = listOf(DEFAULT_MODEL, "claude-opus-5", "claude-haiku-4-5-20251001"),
+                models = listOf(DEFAULT_MODEL, "gpt-5-mini"),
                 url = DEFAULT_ENDPOINT_URL,
                 token = "$" + AICodingAgentCredentials.ENV_VAR,
-                authScheme = AuthScheme.X_API_KEY,
-                protocol = WireProtocol.ANTHROPIC_MESSAGES,
+                authScheme = AuthScheme.BEARER,
+                protocol = WireProtocol.OPENAI_RESPONSES,
                 thinking = ThinkingMode.ADAPTIVE,
                 effort = Effort.MEDIUM,
                 contextWindowTokens = DEFAULT_CONTEXT_WINDOW,
                 requestTimeoutSeconds = DEFAULT_REQUEST_TIMEOUT_SECONDS,
-                apiVersion = DEFAULT_API_VERSION,
                 extraHeaders = emptyMap(),
             )
 
-        val STARTER =
-            listOf(
-                DEFAULT,
-                AgentConfiguration(
-                    name = "OpenAI GPT",
-                    model = "gpt-5",
-                    models = listOf("gpt-5", "gpt-5-mini"),
-                    url = "https://api.openai.com/v1/responses",
-                    token = "\$OPENAI_API_KEY",
-                    authScheme = AuthScheme.BEARER,
-                    protocol = WireProtocol.OPENAI_RESPONSES,
-                    thinking = ThinkingMode.ADAPTIVE,
-                    effort = Effort.MEDIUM,
-                    contextWindowTokens = DEFAULT_CONTEXT_WINDOW,
-                    requestTimeoutSeconds = DEFAULT_REQUEST_TIMEOUT_SECONDS,
-                    apiVersion = "",
-                    extraHeaders = emptyMap(),
-                ),
-                AgentConfiguration(
-                    name = "Local Ollama",
-                    model = "qwen3-coder",
-                    models = listOf("qwen3-coder"),
-                    url = "http://localhost:11434/v1/chat/completions",
-                    token = "ollama",
-                    authScheme = AuthScheme.BEARER,
-                    protocol = WireProtocol.OPENAI_CHAT_COMPLETIONS,
-                    thinking = ThinkingMode.PROVIDER_DEFAULT,
-                    effort = Effort.PROVIDER_DEFAULT,
-                    contextWindowTokens = 32_000,
-                    requestTimeoutSeconds = 300,
-                    apiVersion = "",
-                    extraHeaders = emptyMap(),
-                ),
-            )
+        val STARTER = listOf(DEFAULT)
 
         fun parseAll(text: String): List<AgentConfiguration> {
             if (text.isBlank()) return emptyList()
@@ -242,7 +204,7 @@ data class AgentConfiguration(
             val protocolName = entry.string(PROTOCOL)?.trim()
             val protocol =
                 when {
-                    protocolName.isNullOrBlank() -> detected?.protocol ?: WireProtocol.ANTHROPIC_MESSAGES
+                    protocolName.isNullOrBlank() -> detected?.protocol ?: WireProtocol.OPENAI_RESPONSES
                     else ->
                         WireProtocol.parse(protocolName)
                             ?: throw AgentConfigurationException(
@@ -254,11 +216,7 @@ data class AgentConfiguration(
             val headerType = entry.string(HEADER_TYPE)?.trim()
             val authScheme =
                 when {
-                    headerType.isNullOrBlank() ->
-                        detected?.authScheme ?: when (protocol) {
-                            WireProtocol.ANTHROPIC_MESSAGES -> AuthScheme.X_API_KEY
-                            else -> AuthScheme.BEARER
-                        }
+                    headerType.isNullOrBlank() -> detected?.authScheme ?: AuthScheme.BEARER
                     else ->
                         AuthScheme.parse(headerType)
                             ?: throw AgentConfigurationException(
@@ -305,9 +263,6 @@ data class AgentConfiguration(
                 effort = effort,
                 contextWindowTokens = entry.int(name, CONTEXT_WINDOW, DEFAULT_CONTEXT_WINDOW, minimum = 0),
                 requestTimeoutSeconds = entry.int(name, REQUEST_TIMEOUT, DEFAULT_REQUEST_TIMEOUT_SECONDS, minimum = 1),
-                apiVersion =
-                    customizations?.string(API_VERSION)?.trim()
-                        ?: if (protocol == WireProtocol.ANTHROPIC_MESSAGES) DEFAULT_API_VERSION else "",
                 extraHeaders = customizations?.stringMap(name, EXTRA_HEADERS).orEmpty(),
             )
         }
