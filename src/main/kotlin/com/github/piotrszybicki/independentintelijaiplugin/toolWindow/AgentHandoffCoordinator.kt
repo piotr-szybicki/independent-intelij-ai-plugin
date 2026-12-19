@@ -9,6 +9,7 @@ import com.github.piotrszybicki.independentintelijaiplugin.agents.AgentReturn
 import com.github.piotrszybicki.independentintelijaiplugin.agents.AgentSession
 import com.github.piotrszybicki.independentintelijaiplugin.history.ChatHistoryHierarchy
 import com.github.piotrszybicki.independentintelijaiplugin.history.ChatHistoryService
+import com.github.piotrszybicki.independentintelijaiplugin.logging.TempoTraceExporter
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import java.nio.file.Path
@@ -170,6 +171,7 @@ internal class AgentHandoffCoordinator(
         }
 
         AgentFiles.open(project, path)
+        TempoTraceExporter.endConversation(current.id)
         setStatus(
             "Returned to the chat that started this agent — edit ${AgentPath.display(project, path)} " +
                 "there before sending it.",

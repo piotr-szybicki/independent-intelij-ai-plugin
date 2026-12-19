@@ -13,6 +13,7 @@ import com.github.piotrszybicki.independentintelijaiplugin.history.ChatHistorySe
 import com.github.piotrszybicki.independentintelijaiplugin.history.ChatStore
 import com.github.piotrszybicki.independentintelijaiplugin.history.StoredChat
 import com.github.piotrszybicki.independentintelijaiplugin.history.StoredRow
+import com.github.piotrszybicki.independentintelijaiplugin.logging.TempoTraceExporter
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfiguration
 import com.github.piotrszybicki.independentintelijaiplugin.settings.ConversationTools
 import com.google.gson.JsonObject
@@ -45,6 +46,12 @@ internal class FileRepairConversation(
         content: String,
         problems: String,
     ): String {
+        TempoTraceExporter.registerConversation(
+            conversationId = id,
+            parentChatId = parentChatId,
+            agentName = "file-repair",
+            startedAtMillis = createdAt,
+        )
         val request =
             "Fix every IDE error and warning in this file while preserving its intended behaviour. " +
                 "Return the entire corrected file as a JSON object with exactly one string field, content. " +
@@ -89,6 +96,7 @@ internal class FileRepairConversation(
         messages += ChatMessage.text("user", result)
         transcript += StoredRow(if (result.startsWith("Error:")) StoredRow.ERROR else StoredRow.USER, text = result)
         save()
+        TempoTraceExporter.endConversation(id)
     }
 
     private fun save() {

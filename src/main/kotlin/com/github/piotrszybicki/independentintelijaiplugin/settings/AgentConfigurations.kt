@@ -24,6 +24,11 @@ class AgentConfigurations(
         val error: String?,
     )
 
+    data class LoadedTempo(
+        val tempo: TempoConfig,
+        val error: String?,
+    )
+
     data class LoadedFindInFiles(
         val findInFiles: FindInFilesConfig,
         val error: String?,
@@ -110,6 +115,7 @@ class AgentConfigurations(
         listOf(
             load().error,
             usageDatabase().error,
+            tempo().error,
         ).firstOrNull { it != null }
 
     private fun workspaceState(): WorkspaceConfigurationState.State {
@@ -132,6 +138,36 @@ class AgentConfigurations(
             LoadedDatabase(UsageDatabaseConfig.OFF, "${AgentConfiguration.FILE_NAME} is ${e.message}")
         } catch (e: Exception) {
             LoadedDatabase(UsageDatabaseConfig.OFF, "${AgentConfiguration.FILE_NAME} could not be read: ${e.message}")
+        }
+    }
+
+    fun tempo(): LoadedTempo {
+        val state = workspaceState()
+        val overrideUrl = state.tempoUrl.trim()
+        val file = path
+        if (file == null || !Files.exists(file)) {
+            val url = overrideUrl.ifBlank { TempoConfig.DEFAULT_URL }
+            return LoadedTempo(TempoConfig(url = url, enabled = state.tempoEnabled), null)
+        }
+        return try {
+            val parsed = TempoConfig.parse(text().orEmpty())
+            val effectiveUrl =
+                when {
+                    overrideUrl.isNotBlank() -> overrideUrl
+                    parsed.url.isNotBlank() -> parsed.url
+                    else -> TempoConfig.DEFAULT_URL
+                }
+            LoadedTempo(
+                parsed.copy(
+                    url = effectiveUrl,
+                    enabled = state.tempoEnabled,
+                ),
+                null,
+            )
+        } catch (e: AgentConfigurationException) {
+            LoadedTempo(TempoConfig.OFF, "${AgentConfiguration.FILE_NAME} is ${e.message}")
+        } catch (e: Exception) {
+            LoadedTempo(TempoConfig.OFF, "${AgentConfiguration.FILE_NAME} could not be read: ${e.message}")
         }
     }
 

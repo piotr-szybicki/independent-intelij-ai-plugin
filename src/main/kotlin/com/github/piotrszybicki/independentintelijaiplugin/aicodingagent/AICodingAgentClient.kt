@@ -3,6 +3,7 @@ package com.github.piotrszybicki.independentintelijaiplugin.aicodingagent
 import com.github.piotrszybicki.independentintelijaiplugin.logging.ModelExchangeLog
 import com.github.piotrszybicki.independentintelijaiplugin.logging.ModelTrafficLog
 import com.github.piotrszybicki.independentintelijaiplugin.logging.ModelUsageDatabase
+import com.github.piotrszybicki.independentintelijaiplugin.logging.TempoTraceExporter
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.net.URI
@@ -66,6 +67,7 @@ object AICodingAgentClient {
         if (response.statusCode() !in 200..299) {
             val error = errorMessage(root) ?: "HTTP ${response.statusCode()}: ${response.body()}"
             ModelUsageDatabase.recordFailure(conversationId, requestId, elapsed, error)
+            TempoTraceExporter.recordFailure(conversationId, requestId, elapsed, error)
             val retryDelay =
                 if (response.statusCode() == 429) {
                     rateLimitRetryDelay(response.headers().firstValue("Retry-After").orElse(null), retryCount)
@@ -134,6 +136,7 @@ object AICodingAgentClient {
         val elapsed = System.currentTimeMillis() - startedAt
         ModelExchangeLog.recordFailure(conversationId, requestId, error.toString())
         ModelUsageDatabase.recordFailure(conversationId, requestId, elapsed, error.toString())
+        TempoTraceExporter.recordFailure(conversationId, requestId, elapsed, error.toString())
     }
 
     private fun logRequest(
@@ -146,6 +149,14 @@ object AICodingAgentClient {
         val requestId = ModelExchangeLog.newRequestId()
         ModelExchangeLog.recordRequest(conversationId, requestId, requestBody)
         ModelUsageDatabase.recordRequest(
+            conversationId,
+            requestId,
+            endpoint.protocol.name,
+            endpoint.url,
+            model,
+            requestBody,
+        )
+        TempoTraceExporter.recordRequest(
             conversationId,
             requestId,
             endpoint.protocol.name,
@@ -174,6 +185,15 @@ object AICodingAgentClient {
             response.body(),
             response.headers().map(),
         )
+        TempoTraceExporter.recordResponse(
+            conversationId,
+            requestId,
+            providerResponseId(root),
+            response.statusCode(),
+            elapsed,
+            response.body(),
+            response.headers().map(),
+        )
     }
 
     private fun logUsage(
@@ -182,20 +202,30 @@ object AICodingAgentClient {
         model: String,
         usage: AICodingAgentUsage?,
     ) {
-        usage?.let {
+        if (usage != null) {
             LOG.info(
-                "usage: input=${it.input_tokens} output=${it.output_tokens} " +
-                    "cache_write=${it.cache_creation_input_tokens} cache_read=${it.cache_read_input_tokens}",
+                "usage: input=${usage.input_tokens} output=${usage.output_tokens} " +
+                    "cache_write=${usage.cache_creation_input_tokens} cache_read=${usage.cache_read_input_tokens}",
             )
             ModelUsageDatabase.recordUsage(
                 conversationId,
                 requestId,
                 model,
-                it.input_tokens,
-                it.cache_creation_input_tokens,
-                it.cache_read_input_tokens,
-                it.output_tokens,
+                usage.input_tokens,
+                usage.cache_creation_input_tokens,
+                usage.cache_read_input_tokens,
+                usage.output_tokens,
             )
+            TempoTraceExporter.recordUsage(
+                requestId,
+                model,
+                usage.input_tokens,
+                usage.cache_creation_input_tokens,
+                usage.cache_read_input_tokens,
+                usage.output_tokens,
+            )
+        } else {
+            TempoTraceExporter.finishRequest(requestId)
         }
     }
 

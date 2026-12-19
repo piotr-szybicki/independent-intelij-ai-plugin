@@ -1,6 +1,7 @@
 package com.github.piotrszybicki.independentintelijaiplugin.settings
 
 import com.github.piotrszybicki.independentintelijaiplugin.logging.ModelUsageDatabase
+import com.github.piotrszybicki.independentintelijaiplugin.logging.TempoTraceExporter
 import com.github.piotrszybicki.independentintelijaiplugin.tools.tavilyToken
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
@@ -13,6 +14,7 @@ import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
+import com.intellij.ui.components.JBTextField
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.util.ui.JBUI
@@ -34,10 +36,18 @@ internal class IntegrationsConfigTab(
     private val databaseUrlLabel = JBLabel()
     private val databaseEnabledBox =
         JBCheckBox("Enable MySQL usage logging in this workspace", initialState.usageDatabaseEnabled)
+    private val tempoUrlField =
+        JBTextField(initialState.tempoUrl).apply {
+            emptyText.text = TempoConfig.DEFAULT_URL
+        }
+    private val tempoEnabledBox =
+        JBCheckBox("Enable Tempo tracing in this workspace", initialState.tempoEnabled)
+    private val tempoJsonStatusLabel = JBLabel()
     private val blockedPhrasesArea =
         JBTextArea(initialState.findInFilesBlockedPhrases.joinToString("\n"), 7, 42).apply { lineWrap = false }
 
     private var currentDatabaseUrl: String = ""
+    private var currentTempoFromJson: TempoConfig = TempoConfig.OFF
 
     override val component: JComponent = buildUi()
 
@@ -45,10 +55,18 @@ internal class IntegrationsConfigTab(
         reloadFromJson(initialJsonText)
     }
 
-    override fun validate(): ValidationInfo? = null
+    override fun validate(): ValidationInfo? {
+        if (tempoEnabledBox.isSelected) {
+            val candidate = effectiveTempoUrl()
+            TempoConfig.validateUrl(candidate)?.let { return ValidationInfo(it, tempoUrlField) }
+        }
+        return null
+    }
 
     override fun applyTo(state: WorkspaceConfigurationState.State) {
         state.usageDatabaseEnabled = databaseEnabledBox.isSelected
+        state.tempoEnabled = tempoEnabledBox.isSelected
+        state.tempoUrl = tempoUrlField.text.trim()
         state.findInFilesBlockedPhrases =
             blockedPhrasesArea.text
                 .lines()
@@ -85,6 +103,16 @@ internal class IntegrationsConfigTab(
         currentDatabaseUrl = db?.url.orEmpty()
         databaseUrlLabel.text =
             if (currentDatabaseUrl.isBlank()) "Not configured in auth JSON" else "Configured in auth JSON"
+
+        val tempo = runCatching { TempoConfig.parse(jsonText) }.getOrNull()
+        currentTempoFromJson = tempo ?: TempoConfig.OFF
+        tempoJsonStatusLabel.text =
+            when {
+                tempo == null -> "Invalid tempo section in JSON"
+                tempo.url.isBlank() -> "Not configured in auth JSON (defaults to ${TempoConfig.DEFAULT_URL})"
+                else -> "Configured in auth JSON (${tempo.url})"
+            }
+        tempoUrlField.emptyText.text = currentTempoFromJson.url.ifBlank { TempoConfig.DEFAULT_URL }
     }
 
     private fun buildUi(): JComponent {
@@ -106,6 +134,16 @@ internal class IntegrationsConfigTab(
                         button("Test MySQL Connection") { testDatabaseConnection() }
                     }
                 }
+                group("Tracing (Grafana Tempo)") {
+                    row("OTLP/HTTP URL:") {
+                        cell(tempoUrlField).align(AlignX.FILL)
+                    }.rowComment("Leave blank to use auth JSON or default (${TempoConfig.DEFAULT_URL}).")
+                    row("Auth JSON:") { cell(tempoJsonStatusLabel).align(AlignX.FILL) }
+                    row { cell(tempoEnabledBox) }
+                    row {
+                        button("Test Tempo Connection") { testTempoConnection() }
+                    }
+                }
                 group("Find in Files") {
                     row("Blocked phrases:") {
                         scrollCell(blockedPhrasesArea).align(AlignX.FILL)
@@ -114,6 +152,29 @@ internal class IntegrationsConfigTab(
             }.apply { border = JBUI.Borders.empty(8, 12) }
 
         return JBScrollPane(content).apply { border = JBUI.Borders.empty() }
+    }
+
+    private fun effectiveTempoUrl(): String =
+        tempoUrlField.text
+            .trim()
+            .ifBlank { currentTempoFromJson.url }
+            .ifBlank { TempoConfig.DEFAULT_URL }
+
+    private fun testTempoConnection() {
+        val url = effectiveTempoUrl()
+        val serviceName = currentTempoFromJson.serviceName
+        ProgressManager.getInstance().run(
+            object : Task.Modal(project, "Connecting to Tempo", true) {
+                var report = ""
+
+                override fun run(indicator: ProgressIndicator) {
+                    indicator.isIndeterminate = true
+                    report = TempoTraceExporter.test(url, serviceName)
+                }
+
+                override fun onSuccess() = Messages.showInfoMessage(project, report, "Tempo Connection")
+            },
+        )
     }
 
     private fun testDatabaseConnection() {

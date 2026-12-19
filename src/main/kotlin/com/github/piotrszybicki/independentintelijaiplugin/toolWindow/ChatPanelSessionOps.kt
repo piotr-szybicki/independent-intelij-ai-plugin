@@ -7,6 +7,7 @@ import com.github.piotrszybicki.independentintelijaiplugin.agents.AgentSession
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ChatMessage
 import com.github.piotrszybicki.independentintelijaiplugin.history.ChatHistoryService
 import com.github.piotrszybicki.independentintelijaiplugin.history.StoredChat
+import com.github.piotrszybicki.independentintelijaiplugin.logging.TempoTraceExporter
 import com.github.piotrszybicki.independentintelijaiplugin.settings.ConversationTools
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
@@ -77,7 +78,14 @@ internal class ChatPanelSessionOps(
         toolsOverride: ConversationTools? = null,
         providerSelection: Pair<String?, String?>? = null,
     ) {
+        val previousId = currentSession().id
         turnCoordinator.resetTransientState(cancelActive = true)
+        TempoTraceExporter.registerConversation(
+            conversationId = id,
+            parentChatId = parentChatId,
+            startedAtMillis = createdAt,
+        )
+        TempoTraceExporter.onSwitchingConversation(previousId, id)
         setSession(
             ConversationSession.fresh(
                 defaultTools = toolsOverride ?: toolResolver.defaultConversationTools(),
@@ -105,8 +113,14 @@ internal class ChatPanelSessionOps(
         path: Path,
     ) {
         val skills = definition.skills.ifEmpty { toolResolver.defaultConversationTools().skills }
+        TempoTraceExporter.registerConversation(
+            conversationId = childId,
+            parentChatId = agentSession.parentChatId,
+            agentName = agentSession.agentName,
+        )
         switchToFreshSession(
             id = childId,
+            parentChatId = agentSession.parentChatId,
             toolsOverride = ConversationTools(skills = skills),
             providerSelection = definition.configurationName to definition.model,
         )
@@ -129,6 +143,15 @@ internal class ChatPanelSessionOps(
     }
 
     private fun applyStoredChat(chat: StoredChat) {
+        val previousId = currentSession().id
+        val parentId = chat.parentChatId ?: chat.agent?.parentChatId
+        TempoTraceExporter.registerConversation(
+            conversationId = chat.id,
+            parentChatId = parentId,
+            agentName = chat.agent?.agentName,
+            startedAtMillis = chat.createdAt,
+        )
+        TempoTraceExporter.onSwitchingConversation(previousId, chat.id)
         turnCoordinator.resetTransientState(cancelActive = true)
         setSession(
             ConversationSession.fromStored(

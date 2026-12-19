@@ -7,6 +7,7 @@ import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodin
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalBroker
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ChatMessage
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ReasoningOptions
+import com.github.piotrszybicki.independentintelijaiplugin.logging.TempoTraceExporter
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfigurations
 import com.github.piotrszybicki.independentintelijaiplugin.settings.WorkspaceConfigurationState
 import com.github.piotrszybicki.independentintelijaiplugin.tools.AskTool
@@ -233,6 +234,7 @@ internal class TurnCoordinator(
             callbacks.onBusyChanged(false)
         }
         callbacks.saveCurrentChat(active = true)
+        TempoTraceExporter.endSubAgentIfActive(running.chatId)
     }
 
     private fun reportTurnFailure(

@@ -1,6 +1,7 @@
 package com.github.piotrszybicki.independentintelijaiplugin.aicodingagent
 
 import com.github.piotrszybicki.independentintelijaiplugin.logging.ModelUsageDatabase
+import com.github.piotrszybicki.independentintelijaiplugin.logging.TempoTraceExporter
 import com.github.piotrszybicki.independentintelijaiplugin.logging.ToolCallRecord
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
@@ -127,7 +128,7 @@ internal object ToolBatchRunner {
         executed: ExecutedCall,
     ) {
         val arguments = executed.input.toString()
-        ModelUsageDatabase.recordToolCall(
+        val record =
             ToolCallRecord(
                 conversationId = context.conversationId,
                 requestId = context.requestId,
@@ -140,8 +141,9 @@ internal object ToolBatchRunner {
                 argumentTokens = TokenCounter.count(arguments),
                 resultTokens = executed.resultTokens,
                 durationMillis = executed.elapsed,
-            ),
-        )
+            )
+        ModelUsageDatabase.recordToolCall(record)
+        TempoTraceExporter.recordToolCall(record)
     }
 
     private fun toolResultObject(
