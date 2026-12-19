@@ -46,32 +46,39 @@ internal class ChatApprovalBroker(
 
         val future = CompletableFuture<ApprovalDecision>()
         ApplicationManager.getApplication().invokeLater({
-            if (future.isDone) return@invokeLater
-            if (request.conversationId.isNotBlank() && !isCurrentChat(request.conversationId)) {
-                future.complete(ApprovalDecision.Denied("That chat is no longer active."))
-                return@invokeLater
-            }
-            if (!registerPending(request.conversationId, request.id, future)) {
-                future.complete(ApprovalDecision.Cancelled)
-                return@invokeLater
-            }
-            val handle =
-                ledger.presentApproval(request) { decision ->
-                    if (decision is ApprovalDecision.Approved) {
-                        approvalState().record(request, decision)
-                    }
-                    if (future.complete(decision)) {
-                        unregisterPending(request.conversationId, request.id)
-                        onApprovalSettled()
-                    }
-                }
-            if (!attachHandle(request.conversationId, request.id, handle) || future.isDone) {
-                handle.settle(ApprovalRow.formatDecision(future.getNow(ApprovalDecision.Cancelled)))
-                return@invokeLater
-            }
-            onApprovalRequested(request)
-            onApprovalSettled()
+            presentOnEdt(request, future)
         }, project.disposed)
         return future
+    }
+
+    private fun presentOnEdt(
+        request: ApprovalRequest,
+        future: CompletableFuture<ApprovalDecision>,
+    ) {
+        if (future.isDone) return
+        if (request.conversationId.isNotBlank() && !isCurrentChat(request.conversationId)) {
+            future.complete(ApprovalDecision.Denied("That chat is no longer active."))
+            return
+        }
+        if (!registerPending(request.conversationId, request.id, future)) {
+            future.complete(ApprovalDecision.Cancelled)
+            return
+        }
+        val handle =
+            ledger.presentApproval(request) { decision ->
+                if (decision is ApprovalDecision.Approved) {
+                    approvalState().record(request, decision)
+                }
+                if (future.complete(decision)) {
+                    unregisterPending(request.conversationId, request.id)
+                    onApprovalSettled()
+                }
+            }
+        if (!attachHandle(request.conversationId, request.id, handle) || future.isDone) {
+            handle.settle(ApprovalRow.formatDecision(future.getNow(ApprovalDecision.Cancelled)))
+            return
+        }
+        onApprovalRequested(request)
+        onApprovalSettled()
     }
 }

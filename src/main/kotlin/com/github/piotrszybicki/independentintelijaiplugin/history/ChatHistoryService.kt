@@ -16,8 +16,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 @Service(Service.Level.PROJECT)
 class ChatHistoryService(
     project: Project,
-) : ChatHistoryIndex,
-    ChatStore {
+) : ChatStore {
     private val log = Logger.getInstance(ChatHistoryService::class.java)
     private val gson = Gson()
     private val lock = Any()
@@ -44,11 +43,11 @@ class ChatHistoryService(
         val version: Int = INDEX_VERSION,
     )
 
-    override fun chats(): List<ChatSummary> = synchronized(lock) { readIndex().chats.toList() }
+    fun chats(): List<ChatSummary> = synchronized(lock) { readIndex().chats.toList() }
 
-    override fun activeId(): String? = synchronized(lock) { readIndex().activeId }
+    fun activeId(): String? = synchronized(lock) { readIndex().activeId }
 
-    override fun setActiveId(id: String?) {
+    fun setActiveId(id: String?) {
         synchronized(lock) {
             runCatching {
                 val index = readIndex()
@@ -146,7 +145,7 @@ class ChatHistoryService(
         notifyChanged()
     }
 
-    override fun deleteAll() {
+    fun deleteAll() {
         synchronized(lock) {
             runCatching {
                 chatIdsOnDisk().forEach { id -> Files.deleteIfExists(fileFor(id)) }

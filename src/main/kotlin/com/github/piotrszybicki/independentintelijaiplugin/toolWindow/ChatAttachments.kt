@@ -23,7 +23,7 @@ internal class ChatAttachments(
     private val project: Project,
     private val onStatus: (String) -> Unit,
     private val onRevalidate: () -> Unit,
-) : AttachmentEditor {
+) {
     data class PendingAttachment(
         val summary: String,
         val body: String,
@@ -49,7 +49,7 @@ internal class ChatAttachments(
 
     fun attachments(): List<PendingAttachment> = pending.toList()
 
-    override fun attachFromEditor() {
+    fun attachFromEditor() {
         val editor = FileEditorManager.getInstance(project).selectedTextEditor
         if (editor == null) {
             onStatus("Open a file in the editor to attach it.")
@@ -96,7 +96,7 @@ internal class ChatAttachments(
         )
     }
 
-    override fun startSideChat(
+    fun startSideChat(
         code: String,
         displayPath: String,
         filePath: String?,
@@ -110,7 +110,7 @@ internal class ChatAttachments(
         )
     }
 
-    override fun add(
+    fun add(
         body: String,
         summary: String,
         filePath: String?,
@@ -134,7 +134,7 @@ internal class ChatAttachments(
         refresh()
     }
 
-    override fun clear() {
+    fun clear() {
         pending.clear()
         refresh()
     }

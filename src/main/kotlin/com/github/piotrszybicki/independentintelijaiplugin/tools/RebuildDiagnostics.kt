@@ -23,35 +23,31 @@ internal class RebuildDiagnostics(
         event: BuildEvent,
     ) {
         if (buildId != sessionId) {
-            if (!trackUnmatchedBuilds) return
-            if (event is StartBuildEvent) {
-                if (unmatchedId == null) {
-                    unmatchedId = buildId
-                    unmatched = RebuildDiagnostics(buildId, false)
-                } else if (buildId != unmatchedId) {
-                    ambiguous = true
-                }
-            }
-            if (buildId == unmatchedId) unmatched?.accept(buildId, event)
+            acceptUnmatched(buildId, event)
             return
         }
         if (event !is MessageEvent || event.kind != MessageEvent.Kind.ERROR) return
+        recordError(event)
+    }
 
-        val location =
-            (event as? FileMessageEvent)
-                ?.filePosition
-                ?.let { position ->
-                    buildString {
-                        append(position.path)
-                        if (position.startLine >= 0) append(":${position.startLine + 1}")
-                        if (position.startColumn >= 0) append(":${position.startColumn + 1}")
-                        append(": ")
-                    }
-                }.orEmpty()
-        val title = event.message.trim()
-        val detail = event.description?.trim().orEmpty()
-        val text = if (detail.isNotEmpty() && detail != title) "$title\n$detail" else title
-        val rawMessage = location + text
+    private fun acceptUnmatched(
+        buildId: Any,
+        event: BuildEvent,
+    ) {
+        if (!trackUnmatchedBuilds) return
+        if (event is StartBuildEvent) {
+            if (unmatchedId == null) {
+                unmatchedId = buildId
+                unmatched = RebuildDiagnostics(buildId, false)
+            } else if (buildId != unmatchedId) {
+                ambiguous = true
+            }
+        }
+        if (buildId == unmatchedId) unmatched?.accept(buildId, event)
+    }
+
+    private fun recordError(event: MessageEvent) {
+        val rawMessage = formatLocation(event) + formatText(event)
         val message =
             if (rawMessage.length > MAX_CHARS) {
                 rawMessage.take(MAX_CHARS - 30) + "\n[Error message truncated.]"
@@ -65,6 +61,24 @@ internal class RebuildDiagnostics(
         }
         messages.add(message)
         size += message.length
+    }
+
+    private fun formatLocation(event: MessageEvent): String =
+        (event as? FileMessageEvent)
+            ?.filePosition
+            ?.let { position ->
+                buildString {
+                    append(position.path)
+                    if (position.startLine >= 0) append(":${position.startLine + 1}")
+                    if (position.startColumn >= 0) append(":${position.startColumn + 1}")
+                    append(": ")
+                }
+            }.orEmpty()
+
+    private fun formatText(event: MessageEvent): String {
+        val title = event.message.trim()
+        val detail = event.description?.trim().orEmpty()
+        return if (detail.isNotEmpty() && detail != title) "$title\n$detail" else title
     }
 
     @Synchronized

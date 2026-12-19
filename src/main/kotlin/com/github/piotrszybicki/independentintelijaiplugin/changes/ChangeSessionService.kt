@@ -3,7 +3,6 @@ package com.github.piotrszybicki.independentintelijaiplugin.changes
 import com.github.piotrszybicki.independentintelijaiplugin.tools.PsiTargets
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.command.CommandProcessor
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.PersistentStateComponent
@@ -21,22 +20,17 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
-import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.testFramework.LightVirtualFile
-import java.nio.charset.StandardCharsets
-import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
+// Cohesive IntelliJ project service for change tracking, persistence, and hunk review.
+@Suppress("TooManyFunctions")
 @Service(Service.Level.PROJECT)
 @State(name = "AICodingAgentPendingChanges", storages = [Storage(StoragePathMacros.WORKSPACE_FILE)])
 class ChangeSessionService(
     private val project: Project,
 ) : Disposable,
-    ChangeCapture,
-    ChangedFiles,
-    ChangeReview,
     PersistentStateComponent<ChangeSessionService.StoredState> {
     fun interface Listener {
         fun onSessionChanged(changedFileCount: Int)
@@ -55,50 +49,15 @@ class ChangeSessionService(
     }
 
     override fun getState(): StoredState =
-        synchronized(lock) {
-            StoredState().apply {
-                baselines.forEach { (file, text) ->
-                    entries.add(
-                        StoredEntry().apply {
-                            path = file.path
-                            content = Base64.getEncoder().encodeToString(text.toByteArray(StandardCharsets.UTF_8))
-                        },
-                    )
-                }
-                deletions.values.forEach { deletion ->
-                    entries.add(
-                        StoredEntry().apply {
-                            path = deletion.parent.path + "/" + deletion.file.name
-                            relativePath = deletion.relativePath
-                            content = Base64.getEncoder().encodeToString(deletion.contents)
-                            deleted = true
-                        },
-                    )
-                }
-            }
-        }
+        synchronized(lock) { ChangeSessionPersistence.encode(baselines, deletions.values) }
 
     override fun loadState(state: StoredState) {
-        val fs = LocalFileSystem.getInstance()
+        val restored = ChangeSessionPersistence.decode(state)
         synchronized(lock) {
             baselines.clear()
+            baselines.putAll(restored.baselines)
             deletions.clear()
-            for (entry in state.entries) {
-                try {
-                    val bytes = Base64.getDecoder().decode(entry.content)
-                    if (entry.deleted) {
-                        val path = java.io.File(entry.path)
-                        val parent = fs.findFileByIoFile(path.parentFile) ?: continue
-                        val file = LightVirtualFile(path.name)
-                        deletions[file] = DeletedFile(file, parent, entry.relativePath, bytes)
-                    } else {
-                        val file = fs.findFileByPath(entry.path) ?: continue
-                        baselines[file] = String(bytes, StandardCharsets.UTF_8)
-                    }
-                } catch (e: Exception) {
-                    log.warn("Could not restore pending change for ${entry.path}", e)
-                }
-            }
+            deletions.putAll(restored.deletions)
         }
         ApplicationManager.getApplication().invokeLater({
             synchronized(lock) { baselines.toMap() }.forEach { (file, baseline) ->
@@ -149,11 +108,11 @@ class ChangeSessionService(
         )
     }
 
-    override fun beginCapture() {
+    fun beginCapture() {
         captureDepth.incrementAndGet()
     }
 
-    override fun endCapture() {
+    fun endCapture() {
         captureDepth.decrementAndGet()
     }
 
@@ -189,7 +148,7 @@ class ChangeSessionService(
         )
     }
 
-    private data class DeletedFile(
+    internal data class DeletedFile(
         val file: VirtualFile,
         val parent: VirtualFile,
         val relativePath: String,
@@ -198,16 +157,7 @@ class ChangeSessionService(
 
     fun isDeleted(file: VirtualFile): Boolean = synchronized(lock) { file in deletions }
 
-    private fun restoreDeletion(deleted: DeletedFile): Boolean {
-        if (!deleted.parent.isValid || deleted.parent.findChild(deleted.file.name) != null) return false
-
-        return runCatching {
-            val restored = deleted.parent.createChildData(this, deleted.file.name)
-            restored.setBinaryContent(deleted.contents)
-        }.onFailure { error ->
-            log.warn("Could not restore ${deleted.relativePath}: ${error.message}")
-        }.isSuccess
-    }
+    private fun restoreDeletion(deleted: DeletedFile): Boolean = ChangeDocumentWriter.restoreDeletion(this, deleted)
 
     private fun changedFilesSnapshot(): List<VirtualFile> =
         synchronized(lock) {
@@ -259,47 +209,26 @@ class ChangeSessionService(
         }, project.disposed)
     }
 
-    override fun flushToDisk() {
+    fun flushToDisk() {
         saveNow(synchronized(lock) { baselines.keys.toList() })
     }
 
-    private fun saveNow(files: Collection<VirtualFile>) {
-        if (files.isEmpty()) return
-        val documentManager = FileDocumentManager.getInstance()
-
-        val save =
-            Runnable {
-                WriteAction.run<RuntimeException> {
-                    for (file in files) {
-                        val document = documentManager.getDocument(file) ?: continue
-                        if (!documentManager.isDocumentUnsaved(document)) continue
-                        try {
-                            documentManager.saveDocument(document)
-                        } catch (e: Exception) {
-                            log.warn("Could not save ${file.path}: ${e.message}")
-                        }
-                    }
-                }
-            }
-
-        val application = ApplicationManager.getApplication()
-        if (application.isDispatchThread) save.run() else application.invokeAndWait(save)
-    }
+    private fun saveNow(files: Collection<VirtualFile>) = ChangeDocumentWriter.saveNow(files)
 
     val changedFileCount: Int
         get() = synchronized(lock) { baselines.size + deletions.size }
 
     fun baselineFor(file: VirtualFile): String? = synchronized(lock) { baselines[file] }
 
-    override fun changedFiles(): List<VirtualFile> = changedFilesSnapshot()
+    fun changedFiles(): List<VirtualFile> = changedFilesSnapshot()
 
-    override fun changedPaths(): List<String> = changedPathsSnapshot()
+    fun changedPaths(): List<String> = changedPathsSnapshot()
 
-    override fun addListener(listener: Listener) {
+    fun addListener(listener: Listener) {
         listeners.add(listener)
     }
 
-    override fun removeListener(listener: Listener) {
+    fun removeListener(listener: Listener) {
         listeners.remove(listener)
     }
 
@@ -310,72 +239,40 @@ class ChangeSessionService(
         }, project.disposed)
     }
 
-    override fun acceptHunk(
+    fun acceptHunk(
         file: VirtualFile,
         hunk: Hunk,
     ) {
         val document = FileDocumentManager.getInstance().getDocument(file) ?: return
         val baseline = synchronized(lock) { baselines[file] } ?: return
-
-        val baselineLines = baseline.split("\n")
-        val currentLines = document.text.split("\n")
-        if (!hunk.fits(baselineLines.size, currentLines.size)) {
-            log.info("Skipping stale accept on ${file.path}: $hunk no longer fits the file")
-            return
-        }
-
         val merged =
-            buildList {
-                addAll(baselineLines.subList(0, hunk.oldStart))
-                addAll(currentLines.subList(hunk.newStart, hunk.newEnd))
-                addAll(baselineLines.subList(hunk.oldEnd, baselineLines.size))
-            }.joinToString("\n")
-
+            ChangeHunkOperations.mergeAccepted(baseline, document.text, hunk) ?: run {
+                log.info("Skipping stale accept on ${file.path}: $hunk no longer fits the file")
+                return
+            }
         settle(file, merged, document)
     }
 
-    override fun rejectHunk(
+    fun rejectHunk(
         file: VirtualFile,
         hunk: Hunk,
     ) {
         val document = FileDocumentManager.getInstance().getDocument(file) ?: return
         val baseline = synchronized(lock) { baselines[file] } ?: return
         if (!document.isWritable) return
-
-        val baselineLines = baseline.split("\n")
-        val currentLines = document.text.split("\n")
-        if (!hunk.fits(baselineLines.size, currentLines.size)) {
-            log.info("Skipping stale reject on ${file.path}: $hunk no longer fits the file")
-            return
-        }
-
         val restored =
-            buildList {
-                addAll(currentLines.subList(0, hunk.newStart))
-                addAll(baselineLines.subList(hunk.oldStart, hunk.oldEnd))
-                addAll(currentLines.subList(hunk.newEnd, currentLines.size))
-            }.joinToString("\n")
-
+            ChangeHunkOperations.restoreRejected(baseline, document.text, hunk) ?: run {
+                log.info("Skipping stale reject on ${file.path}: $hunk no longer fits the file")
+                return
+            }
         WriteCommandAction.runWriteCommandAction(
             project,
             "Reject AI Change",
             null,
-            Runnable {
-                document.setText(restored)
-            },
+            Runnable { document.setText(restored) },
         )
-
         settle(file, baseline, document)
     }
-
-    private fun Hunk.fits(
-        baselineLineCount: Int,
-        currentLineCount: Int,
-    ): Boolean =
-        oldStart in 0..oldEnd &&
-            oldEnd <= baselineLineCount &&
-            newStart in 0..newEnd &&
-            newEnd <= currentLineCount
 
     private fun settle(
         file: VirtualFile,
@@ -392,12 +289,12 @@ class ChangeSessionService(
         notifyListeners()
     }
 
-    override fun approveAll() {
+    fun approveAll() {
         clearTrackedChanges()
         notifyListeners()
     }
 
-    override fun revertAll(): List<String> {
+    fun revertAll(): List<String> {
         val snapshot = synchronized(lock) { LinkedHashMap(baselines) }
         val deletedSnapshot = synchronized(lock) { deletions.values.toList() }
         if (snapshot.isEmpty() && deletedSnapshot.isEmpty()) return emptyList()

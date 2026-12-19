@@ -6,10 +6,7 @@ import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.Approva
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalRequest
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ShellStreamListener
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ToolExecutionContext
-import com.google.gson.JsonArray
 import com.google.gson.JsonObject
-import com.intellij.execution.RunContentExecutor
-import com.intellij.execution.configurations.GeneralCommandLine
 import com.intellij.execution.process.KillableColoredProcessHandler
 import com.intellij.execution.process.ProcessEvent
 import com.intellij.execution.process.ProcessListener
@@ -17,9 +14,6 @@ import com.intellij.execution.process.ProcessOutputType
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Key
-import com.intellij.openapi.util.SystemInfo
-import com.intellij.util.execution.ParametersListUtil
-import org.jetbrains.plugins.terminal.TerminalProjectOptionsProvider
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -33,7 +27,7 @@ class RunShellCommandTool(
     companion object {
         private const val MAX_TIMEOUT_SECONDS = 600
 
-        fun shellDialect(project: Project): String = Shell.forProject(project).displayName
+        fun shellDialect(project: Project): String = ShellDialect.forProject(project).displayName
     }
 
     private data class CommandKey(
@@ -67,51 +61,7 @@ class RunShellCommandTool(
             "console. Do not repeat a command merely because it is taking a while. For the unusual " +
             "case where a debugger or background process must outlive this call, set timeout_seconds " +
             "explicitly; an identical command that is still active is reported instead of started twice."
-    override val inputSchema: JsonObject =
-        JsonObject().apply {
-            addProperty("type", "object")
-            add(
-                "properties",
-                JsonObject().apply {
-                    add(
-                        "command",
-                        JsonObject().apply {
-                            addProperty("type", "string")
-                            addProperty(
-                                "description",
-                                "The command line to run, in the syntax of the shell configured for the IDE. " +
-                                    "Pipes and redirection are allowed.",
-                            )
-                        },
-                    )
-                    add(
-                        "working_dir",
-                        JsonObject().apply {
-                            addProperty("type", "string")
-                            addProperty(
-                                "description",
-                                "Directory to run in: a project-relative path or an absolute path " +
-                                    "inside the project. " +
-                                    "Omit or use '.' for the project root.",
-                            )
-                        },
-                    )
-                    add(
-                        "timeout_seconds",
-                        JsonObject().apply {
-                            addProperty("type", "integer")
-                            addProperty(
-                                "description",
-                                "Optional. Return after this many seconds while leaving the process and its console " +
-                                    "running. Omit for builds, tests, and normal commands so their final output is " +
-                                    "returned without rerunning them. Maximum $MAX_TIMEOUT_SECONDS.",
-                            )
-                        },
-                    )
-                },
-            )
-            add("required", JsonArray().apply { add("command") })
-        }
+    override val inputSchema: JsonObject = ShellCommandSchema.build(MAX_TIMEOUT_SECONDS)
 
     fun bindApprovalBroker(broker: ApprovalBroker?) {
         approvalBroker = broker
@@ -135,47 +85,17 @@ class RunShellCommandTool(
                 .orEmpty()
         if (command.isEmpty()) return "Error: missing 'command'"
 
-        val relativeDir = input.get("working_dir")?.asString
         val workDir =
-            if (relativeDir.isNullOrBlank()) {
-                ChatWorkingDirectory.path(project)?.let(::File) ?: return "Error: the project has no directory on disk"
-            } else {
-                try {
-                    PsiTargets.resolveProjectPath(project, relativeDir)
-                } catch (e: IOException) {
-                    return "Error: invalid working_dir '$relativeDir': ${e.message}. " +
-                        "Omit working_dir or use '.' for the project root."
-                } ?: return "Error: working_dir is outside the project directory: $relativeDir. " +
-                    "Use a directory inside the project; omit working_dir or use '.' for the project root."
-            }
-        if (!workDir.isDirectory) return "Error: working_dir is not a directory: ${workDir.path}"
+            resolveWorkingDir(input.get("working_dir")?.asString)
+                ?: return workingDirError(input.get("working_dir")?.asString)
+        val timeoutSeconds = input.get("timeout_seconds")?.asInt?.coerceIn(1, MAX_TIMEOUT_SECONDS)
 
-        val timeoutSeconds =
-            input
-                .get("timeout_seconds")
-                ?.asInt
-                ?.coerceIn(1, MAX_TIMEOUT_SECONDS)
-
-        val normalizedWorkDir = runCatching { workDir.canonicalPath }.getOrDefault(workDir.absolutePath)
-        val key = CommandKey(normalizedWorkDir, command)
+        val key = CommandKey(normalizedPath(workDir), command)
         activeCommands[key]?.takeIf { !it.handler.isProcessTerminated }?.let { running ->
             return resultFor(running, completed = false, duplicate = true)
         }
 
-        val declineMessage =
-            when (val decision = confirm(command, workDir, timeoutSeconds, context)) {
-                is ApprovalDecision.Approved -> null
-                is ApprovalDecision.Denied -> {
-                    val reason =
-                        decision.message
-                            ?.takeIf { it.isNotBlank() }
-                            ?.let { ": $it" }
-                            .orEmpty()
-                    "The user declined to run this command$reason. Do not run it again; ask what to do instead."
-                }
-                ApprovalDecision.Cancelled -> "The user cancelled this command before it ran."
-            }
-        if (declineMessage != null) return declineMessage
+        declineMessage(command, workDir, timeoutSeconds, context)?.let { return it }
 
         val output =
             try {
@@ -184,10 +104,9 @@ class RunShellCommandTool(
                 return "Error: could not create the persistent command log: ${e.message}"
             }
 
-        val commandLine = Shell.forProject(project).commandLine(command, workDir)
         val handler =
             try {
-                KillableColoredProcessHandler(commandLine).apply {
+                KillableColoredProcessHandler(ShellDialect.forProject(project).commandLine(command, workDir)).apply {
                     setShouldDestroyProcessRecursively(true)
                 }
             } catch (e: Exception) {
@@ -195,68 +114,144 @@ class RunShellCommandTool(
                 return "Error: could not start the command: ${e.message}\nLog: ${output.path}"
             }
 
-        val pid = handler.process.pid()
-        val consoleTitle = consoleTitle(pid, command)
-        val finished = CountDownLatch(1)
-        val running = ActiveCommand(command, workDir, pid, consoleTitle, output, handler, finished)
+        val running = createActiveCommand(command, workDir, output, handler)
+        attachProcessListener(key, running, context)
+        registerOrDuplicate(key, running)?.let { return it }
 
-        handler.addProcessListener(
+        return runAndAwait(key, running, context, timeoutSeconds)
+    }
+
+    private fun resolveWorkingDir(relativeDir: String?): File? {
+        val candidate =
+            if (relativeDir.isNullOrBlank()) {
+                ChatWorkingDirectory.path(project)?.let(::File)
+            } else {
+                runCatching { PsiTargets.resolveProjectPath(project, relativeDir) }.getOrNull()
+            }
+        return candidate?.takeIf { it.isDirectory }
+    }
+
+    private fun workingDirError(relativeDir: String?): String {
+        if (relativeDir.isNullOrBlank()) return "Error: the project has no directory on disk"
+        return try {
+            val resolved = PsiTargets.resolveProjectPath(project, relativeDir)
+            if (resolved == null) {
+                "Error: working_dir is outside the project directory: $relativeDir. " +
+                    "Use a directory inside the project; omit working_dir or use '.' for the project root."
+            } else {
+                "Error: working_dir is not a directory: ${resolved.path}"
+            }
+        } catch (e: IOException) {
+            "Error: invalid working_dir '$relativeDir': ${e.message}. " +
+                "Omit working_dir or use '.' for the project root."
+        }
+    }
+
+    private fun normalizedPath(dir: File): String = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+
+    private fun declineMessage(
+        command: String,
+        workDir: File,
+        timeoutSeconds: Int?,
+        context: ToolExecutionContext,
+    ): String? =
+        when (val decision = confirm(command, workDir, timeoutSeconds, context)) {
+            is ApprovalDecision.Approved -> null
+            is ApprovalDecision.Denied -> {
+                val reason =
+                    decision.message
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { ": $it" }
+                        .orEmpty()
+                "The user declined to run this command$reason. Do not run it again; ask what to do instead."
+            }
+            ApprovalDecision.Cancelled -> "The user cancelled this command before it ran."
+        }
+
+    private fun createActiveCommand(
+        command: String,
+        workDir: File,
+        output: CommandOutputFile,
+        handler: KillableColoredProcessHandler,
+    ): ActiveCommand {
+        val pid = handler.process.pid()
+        return ActiveCommand(command, workDir, pid, consoleTitle(pid, command), output, handler, CountDownLatch(1))
+    }
+
+    private fun attachProcessListener(
+        key: CommandKey,
+        running: ActiveCommand,
+        context: ToolExecutionContext,
+    ) {
+        running.handler.addProcessListener(
             object : ProcessListener {
                 override fun onTextAvailable(
                     event: ProcessEvent,
                     outputType: Key<*>,
                 ) {
                     if (!ProcessOutputType.isSystem(outputType)) {
-                        output.append(event.text)
+                        running.output.append(event.text)
                         streamListener?.onOutput(context, event.text)
                     }
                 }
 
                 override fun processTerminated(event: ProcessEvent) {
-                    output.close()
+                    running.output.close()
                     activeCommands.remove(key, running)
-                    finished.countDown()
+                    running.finished.countDown()
                     streamListener?.onFinished(context)
                 }
             },
         )
+    }
 
+    private fun registerOrDuplicate(
+        key: CommandKey,
+        running: ActiveCommand,
+    ): String? {
         while (true) {
-            val alreadyRunning = activeCommands.putIfAbsent(key, running) ?: break
+            val alreadyRunning = activeCommands.putIfAbsent(key, running) ?: return null
             if (!alreadyRunning.handler.isProcessTerminated) {
-                handler.killProcess()
-                output.close()
+                running.handler.killProcess()
+                running.output.close()
                 return resultFor(alreadyRunning, completed = false, duplicate = true)
             }
             activeCommands.remove(key, alreadyRunning)
         }
+    }
 
+    private fun runAndAwait(
+        key: CommandKey,
+        running: ActiveCommand,
+        context: ToolExecutionContext,
+        timeoutSeconds: Int?,
+    ): String {
         try {
             showConsole(running)
         } catch (e: Exception) {
             activeCommands.remove(key, running)
-            handler.killProcess()
-            output.close()
+            running.handler.killProcess()
+            running.output.close()
             streamListener?.onFinished(context)
-            return "Error: could not open the command console: ${e.message}\nLog: ${output.path}"
+            return "Error: could not open the command console: ${e.message}\nLog: ${running.output.path}"
         }
 
-        streamListener?.onStarted(context, pid) {
+        streamListener?.onStarted(context, running.pid) {
             ApplicationManager.getApplication().executeOnPooledThread {
-                stop(handler, finished)
+                stop(running.handler, running.finished)
             }
         }
 
         val completed =
             try {
                 if (timeoutSeconds == null) {
-                    finished.await()
+                    running.finished.await()
                     true
                 } else {
-                    finished.await(timeoutSeconds.toLong(), TimeUnit.SECONDS)
+                    running.finished.await(timeoutSeconds.toLong(), TimeUnit.SECONDS)
                 }
             } catch (e: InterruptedException) {
-                stop(handler, finished)
+                stop(running.handler, running.finished)
                 throw e
             }
 
@@ -264,55 +259,33 @@ class RunShellCommandTool(
     }
 
     private fun showConsole(command: ActiveCommand) {
-        val banner =
-            buildString {
-                appendLine("AI shell command")
-                appendLine("PID (process-tree root): ${command.pid}")
-                appendLine("Directory: ${command.workDir.path}")
-                appendLine("Log: ${command.output.path}")
-                appendLine("Command: ${command.command}")
-                appendLine()
-            }
-
-        ApplicationManager.getApplication().invokeAndWait {
-            RunContentExecutor(project, command.handler)
-                .withTitle(command.consoleTitle)
-                .withActivateToolWindow(false)
-                .withStop(
-                    { command.handler.destroyProcess() },
-                    { !command.handler.isProcessTerminated && !command.handler.isProcessTerminating },
-                ).run()
-            command.handler.notifyTextAvailable(banner, ProcessOutputType.SYSTEM)
-        }
+        ShellConsolePresenter.showConsole(
+            project = project,
+            handler = command.handler,
+            pid = command.pid,
+            command = command.command,
+            workDir = command.workDir,
+            outputPath = command.output.path,
+            consoleTitle = command.consoleTitle,
+        )
     }
 
     private fun resultFor(
         running: ActiveCommand,
         completed: Boolean,
         duplicate: Boolean = false,
-    ): String {
-        val body =
-            runCatching { running.output.digest(ChatWorkingDirectory.path(project)) }
-                .getOrElse { "[Could not read the persistent log: ${it.message}]" }
-        return buildString {
-            append("$ ${running.command}\n")
-            append("(in ${running.workDir.path}, IDE Run console \"${running.consoleTitle}\")\n")
-            append("PID (process-tree root): ${running.pid}\n")
-            append("Full log: ${running.output.path}\n")
-            when {
-                duplicate -> {
-                    append("Status: still running; the existing process was returned instead of starting it again.\n")
-                }
-                completed -> {
-                    append("Exit code: ${running.handler.exitCode ?: "unknown"}\n")
-                }
-                else -> {
-                    append("Status: still running after the requested timeout. Do not rerun it.\n")
-                }
-            }
-            if (body.isBlank()) append("\n(no output yet)") else append("\n$body")
-        }
-    }
+    ): String =
+        ShellConsolePresenter.formatResult(
+            project = project,
+            command = running.command,
+            workDir = running.workDir,
+            pid = running.pid,
+            consoleTitle = running.consoleTitle,
+            output = running.output,
+            exitCode = running.handler.exitCode,
+            completed = completed,
+            duplicate = duplicate,
+        )
 
     private fun stop(
         handler: KillableColoredProcessHandler,
@@ -351,81 +324,5 @@ class RunShellCommandTool(
     private fun consoleTitle(
         pid: Long,
         command: String,
-    ): String {
-        val oneLine =
-            command
-                .lineSequence()
-                .firstOrNull()
-                .orEmpty()
-                .trim()
-        val shortened = if (oneLine.length <= 48) oneLine else oneLine.take(45) + "..."
-        return "AI [$pid] $shortened"
-    }
-
-    private class Shell private constructor(
-        private val kind: Kind,
-        private val configuredCommand: List<String>,
-    ) {
-        val displayName: String get() = kind.displayName
-
-        fun commandLine(
-            command: String,
-            workDir: File,
-        ): GeneralCommandLine {
-            val executable = configuredCommand.first()
-            val configuredArguments = configuredCommand.drop(1).filterNot(kind::isInteractiveOnly)
-            val commandArguments =
-                when (kind) {
-                    Kind.POWERSHELL -> listOf("-Command", command)
-                    Kind.CMD -> listOf("/d", "/s", "/c", command)
-                    Kind.POSIX -> listOf("-lc", command)
-                    Kind.WSL -> listOf("--exec", "sh", "-lc", command)
-                }
-            return GeneralCommandLine(listOf(executable) + configuredArguments + commandArguments)
-                .withWorkDirectory(workDir)
-        }
-
-        private enum class Kind(
-            val displayName: String,
-        ) {
-            POSIX("a POSIX shell (bash/zsh)"),
-            POWERSHELL("PowerShell"),
-            CMD("cmd.exe"),
-            WSL("a POSIX shell in WSL"),
-            ;
-
-            fun isInteractiveOnly(argument: String): Boolean =
-                when (this) {
-                    POWERSHELL -> argument.equals("-NoExit", ignoreCase = true)
-                    CMD -> argument.equals("/K", ignoreCase = true)
-                    POSIX -> argument == "-i"
-                    WSL -> false
-                }
-        }
-
-        companion object {
-            fun forProject(project: Project): Shell {
-                val raw =
-                    runCatching { TerminalProjectOptionsProvider.getInstance(project).shellPath }
-                        .getOrNull()
-                        .orEmpty()
-                val parsed = ParametersListUtil.parse(raw).ifEmpty { fallbackCommand() }
-                val executable = parsed.first().lowercase()
-                val kind =
-                    when {
-                        executable.endsWith("wsl.exe") || executable.endsWith("wsl") -> Kind.WSL
-                        executable.contains("powershell") || executable.contains("pwsh") -> Kind.POWERSHELL
-                        executable.endsWith("cmd.exe") || executable.endsWith("cmd") -> Kind.CMD
-                        else -> Kind.POSIX
-                    }
-                return Shell(kind, parsed)
-            }
-
-            private fun fallbackCommand(): List<String> {
-                if (SystemInfo.isWindows) return listOf("powershell.exe")
-                val environmentShell = System.getenv("SHELL")
-                return if (environmentShell.isNullOrBlank()) listOf("/bin/sh") else listOf(environmentShell)
-            }
-        }
-    }
+    ): String = ShellConsolePresenter.consoleTitle(pid, command)
 }

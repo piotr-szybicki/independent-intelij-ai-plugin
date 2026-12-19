@@ -111,7 +111,6 @@ class AttachLibrarySourcesTool(
                 ?.asString
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() }
-
         val requested =
             input
                 .get("action")
@@ -119,49 +118,22 @@ class AttachLibrarySourcesTool(
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() }
         val timeoutSeconds =
-            (input.get("timeout_seconds")?.asInt ?: DEFAULT_TIMEOUT_SECONDS)
-                .coerceIn(1, MAX_TIMEOUT_SECONDS)
+            (input.get("timeout_seconds")?.asInt ?: DEFAULT_TIMEOUT_SECONDS).coerceIn(1, MAX_TIMEOUT_SECONDS)
 
         val candidate =
             when (val resolution = LibraryClasses.resolve(project, className, MAX_CANDIDATES, sourcePath)) {
-                is LibraryClasses.Resolution.NotFound ->
-                    return if (sourcePath != null) {
-                        "No class named \"$className\" matches the selected source_path \"$sourcePath\"."
-                    } else {
-                        "No class named \"$className\" is visible to this project."
-                    }
-
-                is LibraryClasses.Resolution.Ambiguous ->
-                    return "\"$className\" is ambiguous — ${resolution.candidates.size} classes match:\n" +
-                        resolution.candidates.joinToString("\n") { "  ${it.qualifiedName} - ${it.virtualFile.path}" } +
-                        "\n\nAsk the user to choose a result using the ask tool, then call attach_library_sources " +
-                        "again with the chosen exact path as source_path."
-
+                is LibraryClasses.Resolution.NotFound -> return notFoundMessage(className, sourcePath)
+                is LibraryClasses.Resolution.Ambiguous -> return ambiguousMessage(className, resolution.candidates)
                 is LibraryClasses.Resolution.Found -> resolution.candidate
             }
 
-        if (candidate.inProject) {
-            return "${candidate.qualifiedName} is part of this project, not a library -- its source " +
-                "is already there. Use read_project_file."
-        }
-        if (candidate.fromSources) {
-            return "${candidate.qualifiedName} already has sources attached" +
-                candidate.libraryName?.let { " ($it)" }.orEmpty() +
-                ". read_library_class will return real source for it."
-        }
-
-        val entries =
-            ReadAction.computeBlocking<List<LibraryOrderEntry>, RuntimeException> {
-                ProjectFileIndex
-                    .getInstance(project)
-                    .getOrderEntriesForFile(candidate.virtualFile)
-                    .filterIsInstance<LibraryOrderEntry>()
-            }
+        validateCandidate(candidate)?.let { return it }
+        val entries = libraryOrderEntries(candidate)
         if (entries.isEmpty()) {
             return "${candidate.qualifiedName} is not part of a library the project declares, so " +
                 "there is nothing to attach sources to."
         }
-
+        val library = candidate.libraryName ?: entries.first().libraryName ?: "this library"
         val actions =
             try {
                 findActions(entries, candidate)
@@ -170,46 +142,10 @@ class AttachLibrarySourcesTool(
                     (e.message ?: e::class.java.simpleName)
             }
 
-        val library = candidate.libraryName ?: entries.first().libraryName ?: "this library"
-
-        if (actions.isEmpty()) {
-            return "The IDE offers no way to attach sources for $library. That usually means the " +
-                "project is not imported from a build tool that can fetch them, or the sources are " +
-                "simply not published. The user can still attach a jar by hand through Project " +
-                "Structure | Libraries."
-        }
-
         val chosen =
-            when {
-                requested != null ->
-                    actions.firstOrNull { it.label.equals(requested, ignoreCase = true) }
-                        ?: actions.firstOrNull { it.label.contains(requested, ignoreCase = true) }
-                        ?: return "Error: no attach action matching \"$requested\". Available:\n" +
-                            actions.joinToString("\n") { "  ${it.label}" }
-
-                actions.size == 1 -> actions.single()
-
-                else ->
-                    return "${actions.size} ways to attach sources for $library:\n" +
-                        actions.joinToString("\n") { "  ${it.label}" } +
-                        "\n\nCall again with 'action' set to one of these."
-            }
-
-        when (val decision = confirm(chosen.label, library, timeoutSeconds, context)) {
-            is ApprovalDecision.Approved -> Unit
-            is ApprovalDecision.Denied -> {
-                val reason =
-                    decision.message
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { ": $it" }
-                        .orEmpty()
-                return "The user declined to download sources for $library$reason. Carry on with the " +
-                    "decompiled version, which is usually enough to read an API."
-            }
-            ApprovalDecision.Cancelled -> {
-                return "The user cancelled downloading sources for $library."
-            }
-        }
+            selectAction(actions, requested, library)
+                ?: return selectActionMessage(actions, requested, library)
+        declineMessage(chosen.label, library, timeoutSeconds, context)?.let { return it }
 
         return perform(chosen, entries, library, timeoutSeconds, candidate.qualifiedName)
     }
@@ -323,4 +259,97 @@ class AttachLibrarySourcesTool(
         method.isAccessible = true
         return method.invoke(target, *args)
     }
+
+    private fun notFoundMessage(
+        className: String,
+        sourcePath: String?,
+    ): String =
+        if (sourcePath != null) {
+            "No class named \"$className\" matches the selected source_path \"$sourcePath\"."
+        } else {
+            "No class named \"$className\" is visible to this project."
+        }
+
+    private fun ambiguousMessage(
+        className: String,
+        candidates: List<LibraryClasses.Candidate>,
+    ): String =
+        "\"$className\" is ambiguous — ${candidates.size} classes match:\n" +
+            candidates.joinToString("\n") { "  ${it.qualifiedName} - ${it.virtualFile.path}" } +
+            "\n\nAsk the user to choose a result using the ask tool, then call attach_library_sources " +
+            "again with the chosen exact path as source_path."
+
+    private fun validateCandidate(candidate: LibraryClasses.Candidate): String? =
+        when {
+            candidate.inProject ->
+                "${candidate.qualifiedName} is part of this project, not a library -- its source " +
+                    "is already there. Use read_project_file."
+            candidate.fromSources ->
+                "${candidate.qualifiedName} already has sources attached" +
+                    candidate.libraryName?.let { " ($it)" }.orEmpty() +
+                    ". read_library_class will return real source for it."
+            else -> null
+        }
+
+    private fun libraryOrderEntries(candidate: LibraryClasses.Candidate): List<LibraryOrderEntry> =
+        ReadAction.computeBlocking<List<LibraryOrderEntry>, RuntimeException> {
+            ProjectFileIndex
+                .getInstance(project)
+                .getOrderEntriesForFile(candidate.virtualFile)
+                .filterIsInstance<LibraryOrderEntry>()
+        }
+
+    private fun selectAction(
+        actions: List<AttachAction>,
+        requested: String?,
+        library: String,
+    ): AttachAction? =
+        when {
+            actions.isEmpty() || library.isEmpty() -> null
+            requested != null ->
+                actions.firstOrNull { it.label.equals(requested, ignoreCase = true) }
+                    ?: actions.firstOrNull { it.label.contains(requested, ignoreCase = true) }
+            actions.size == 1 -> actions.single()
+            else -> null
+        }
+
+    private fun selectActionMessage(
+        actions: List<AttachAction>,
+        requested: String?,
+        library: String,
+    ): String =
+        when {
+            actions.isEmpty() ->
+                "The IDE offers no way to attach sources for $library. That usually means the " +
+                    "project is not imported from a build tool that can fetch them, or the sources are " +
+                    "simply not published. The user can still attach a jar by hand through Project " +
+                    "Structure | Libraries."
+            requested != null ->
+                "Error: no attach action matching \"$requested\". Available:\n" +
+                    actions.joinToString("\n") { "  ${it.label}" }
+            else ->
+                "${actions.size} ways to attach sources for $library:\n" +
+                    actions.joinToString("\n") { "  ${it.label}" } +
+                    "\n\nCall again with 'action' set to one of these."
+        }
+
+    private fun declineMessage(
+        actionLabel: String,
+        library: String,
+        timeoutSeconds: Int,
+        context: ToolExecutionContext,
+    ): String? =
+        when (val decision = confirm(actionLabel, library, timeoutSeconds, context)) {
+            is ApprovalDecision.Approved -> null
+            is ApprovalDecision.Denied -> {
+                val reason =
+                    decision.message
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { ": $it" }
+                        .orEmpty()
+                "The user declined to download sources for $library$reason. Carry on with the " +
+                    "decompiled version, which is usually enough to read an API."
+            }
+            ApprovalDecision.Cancelled -> "The user cancelled downloading sources for $library."
+        }
 }

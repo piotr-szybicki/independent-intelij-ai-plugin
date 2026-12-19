@@ -124,33 +124,49 @@ class FindInFilesTool(
                 "something more specific, or use find_usages if it is a declaration you are after."
         }
 
-        val maxFiles =
-            (input.get("max_files")?.asInt ?: input.get("max_results")?.asInt ?: DEFAULT_MAX_FILES)
-                .coerceIn(1, MAX_MAX_FILES)
-
-        val model =
-            FindModel().apply {
-                stringToFind = query
-                isCaseSensitive = input.get("case_sensitive")?.asBoolean ?: false
-                isRegularExpressions = input.get("regex")?.asBoolean ?: false
-                isWholeWordsOnly = input.get("whole_words")?.asBoolean ?: false
-                searchContext = FindModel.SearchContext.ANY
-                input
-                    .get("file_mask")
-                    ?.asString
-                    ?.takeIf { mask -> mask.isNotBlank() }
-                    ?.let { fileFilter = it }
-            }
-
         val directory = input.get("directory")?.asString?.takeIf { it.isNotBlank() } ?: "."
         val dir =
             PsiTargets.resolveProjectPath(project, directory)
                 ?: return "Error: directory is outside the project: $directory"
         if (!dir.isDirectory) return "Error: not a directory: $directory"
-        model.isProjectScope = false
-        model.directoryName = dir.path
-        model.isWithSubdirectories = true
 
+        val model = buildFindModel(input, query, dir.path)
+        val maxFiles =
+            (input.get("max_files")?.asInt ?: input.get("max_results")?.asInt ?: DEFAULT_MAX_FILES)
+                .coerceIn(1, MAX_MAX_FILES)
+
+        val (found, limit, failure) = runSearch(model, maxFiles)
+        failure?.let {
+            return "Error: the search failed: ${it.message ?: it::class.java.simpleName}"
+        }
+        return render(query, found, limit)
+    }
+
+    private fun buildFindModel(
+        input: JsonObject,
+        query: String,
+        directoryPath: String,
+    ): FindModel =
+        FindModel().apply {
+            stringToFind = query
+            isCaseSensitive = input.get("case_sensitive")?.asBoolean ?: false
+            isRegularExpressions = input.get("regex")?.asBoolean ?: false
+            isWholeWordsOnly = input.get("whole_words")?.asBoolean ?: false
+            searchContext = FindModel.SearchContext.ANY
+            input
+                .get("file_mask")
+                ?.asString
+                ?.takeIf { mask -> mask.isNotBlank() }
+                ?.let { fileFilter = it }
+            isProjectScope = false
+            directoryName = directoryPath
+            isWithSubdirectories = true
+        }
+
+    private fun runSearch(
+        model: FindModel,
+        maxFiles: Int,
+    ): Triple<List<UsageInfo>, Limit, Throwable?> {
         val found = mutableListOf<UsageInfo>()
         val files = mutableSetOf<VirtualFile>()
         var limit = Limit.NONE
@@ -185,11 +201,7 @@ class FindInFilesTool(
                 }, EmptyProgressIndicator())
             }.exceptionOrNull()
 
-        failure?.let {
-            return "Error: the search failed: ${it.message ?: it::class.java.simpleName}"
-        }
-
-        return render(query, found, limit)
+        return Triple(found, limit, failure)
     }
 
     private fun blockedBy(query: String): String? {

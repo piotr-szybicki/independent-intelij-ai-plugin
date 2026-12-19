@@ -1,14 +1,10 @@
 package com.github.piotrszybicki.independentintelijaiplugin.toolWindow
 
 import com.github.piotrszybicki.independentintelijaiplugin.agents.AgentHandoff
-import com.github.piotrszybicki.independentintelijaiplugin.agents.AgentPath
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalDecision
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalRequest
 import com.github.piotrszybicki.independentintelijaiplugin.history.StoredRow
-import com.google.gson.JsonArray
-import com.google.gson.JsonParser
 import com.intellij.openapi.project.Project
-import java.nio.file.Path
 import javax.swing.JComponent
 
 internal class TranscriptLedger(
@@ -19,7 +15,7 @@ internal class TranscriptLedger(
     private val handoffCallbacks: () -> TranscriptInteractiveCards.HandoffCallbacks,
 ) : TranscriptTurnSink,
     TranscriptInteractiveCards {
-    private class Entry(
+    internal class Entry(
         var row: StoredRow,
     )
 
@@ -187,7 +183,7 @@ internal class TranscriptLedger(
                     name = name,
                     summary = summary,
                     details = details,
-                    status = stored(status),
+                    status = TranscriptEntryRenderer.stored(status),
                     requestId = requestId,
                     overTokenLimit = overTokenLimit,
                 ),
@@ -218,77 +214,14 @@ internal class TranscriptLedger(
         question: String,
         answers: List<String>,
         onAnswered: (String) -> Unit,
-    ): TranscriptInteractiveCards.QuestionHandle {
-        val choices = JsonArray().apply { answers.forEach { add(it) } }.toString()
-        val entry = Entry(StoredRow(StoredRow.QUESTION, text = question, details = choices))
-        entries += entry
-        val questionRow =
-            transcript.addQuestion(
-                question = question,
-                answers = answers,
-                onAnswer = { answer ->
-                    if (entry in entries) {
-                        entry.row = entry.row.copy(summary = answer)
-                    }
-                    onAnswered(answer)
-                },
-            )
-        return object : TranscriptInteractiveCards.QuestionHandle {
-            override fun cancel() {
-                questionRow.settle(null)
-                if (entry in entries) {
-                    entry.row = entry.row.copy(status = StoredRow.CANCELLED)
-                }
-            }
-        }
-    }
+    ): TranscriptInteractiveCards.QuestionHandle =
+        TranscriptCardPresenter.presentQuestion(transcript, entries, question, answers, onAnswered)
 
     override fun presentApproval(
         request: ApprovalRequest,
         onDecision: (ApprovalDecision) -> Unit,
-    ): TranscriptInteractiveCards.ApprovalHandle {
-        val summaryHtml = ApprovalRow.formatSummaryHtml(request)
-        val entry =
-            Entry(
-                StoredRow(
-                    StoredRow.APPROVAL,
-                    name = request.title,
-                    text = request.toolName,
-                    details = summaryHtml,
-                ),
-            )
-        entries += entry
-        val approvalRow =
-            transcript.addApproval(
-                request = request,
-                title = request.title,
-                summaryHtml = summaryHtml,
-                onDecision = { decision ->
-                    if (entry in entries) {
-                        val statusTag =
-                            when (decision) {
-                                is ApprovalDecision.Approved -> "approved"
-                                is ApprovalDecision.Denied -> "denied"
-                                ApprovalDecision.Cancelled -> StoredRow.CANCELLED
-                            }
-                        entry.row =
-                            entry.row.copy(
-                                summary = ApprovalRow.formatDecision(decision),
-                                status = statusTag,
-                            )
-                    }
-                    onDecision(decision)
-                },
-            )
-        return object : TranscriptInteractiveCards.ApprovalHandle {
-            override fun settle(statusText: String) {
-                approvalRow.settle(statusText)
-                if (entry in entries) {
-                    entry.row = entry.row.copy(summary = statusText, status = StoredRow.CANCELLED)
-                }
-            }
-        }
-    }
+    ): TranscriptInteractiveCards.ApprovalHandle =
+        TranscriptCardPresenter.presentApproval(transcript, entries, request, onDecision)
 
     override fun addHandoff(
         agentName: String,
@@ -322,62 +255,25 @@ internal class TranscriptLedger(
 
         row.finish(details, status, overTokenLimit)
         if (entry != null && entry in entries) {
-            entry.row = entry.row.copy(details = details, status = stored(status), overTokenLimit = overTokenLimit)
+            entry.row =
+                entry.row.copy(
+                    details = details,
+                    status = TranscriptEntryRenderer.stored(status),
+                    overTokenLimit = overTokenLimit,
+                )
         }
         return row
     }
 
     private fun renderEntry(entry: Entry) {
-        val row = entry.row
-        when (row.kind) {
-            StoredRow.HANDOFF -> row.handoff?.let { renderHandoffEntry(entry, it, row.summary) }
-            StoredRow.USER -> {
-                row.checkpointHistorySize?.let { checkpoint ->
-                    transcript.addRestoreCheckpoint { onRestoreCheckpoint(checkpoint) }
-                }
-                transcript.addUserMessage(row.text)
-            }
-            StoredRow.ASSISTANT -> transcript.addAssistantMessage(row.text)
-            StoredRow.QUESTION -> {
-                val choices =
-                    runCatching { JsonParser.parseString(row.details).asJsonArray.map { it.asString } }
-                        .getOrDefault(emptyList())
-                transcript.addQuestion(row.text, choices, row.summary.takeIf { it.isNotEmpty() })
-            }
-            StoredRow.APPROVAL -> {
-                val settled =
-                    if (row.status == null || row.summary.isBlank()) {
-                        "Expired (not run)"
-                    } else {
-                        row.summary
-                    }
-                transcript.addApproval(
-                    request = null,
-                    title = row.name.ifBlank { "Approval" },
-                    summaryHtml = row.details,
-                    savedStatus = settled,
-                )
-            }
-            StoredRow.TOOL ->
-                transcript.addToolCall(
-                    row.requestId.orEmpty(),
-                    row.name,
-                    row.summary,
-                    row.details,
-                    toolStatus(row.status),
-                    row.overTokenLimit,
-                )
-            StoredRow.THINKING ->
-                transcript.addToolCall("", "thinking", row.summary, row.details, ChatTranscript.ToolStatus.DONE)
-            StoredRow.COST ->
-                row.text.toBigDecimalOrNull()?.let {
-                    transcript.setTurnCost(
-                        TurnCostTracker.label(it),
-                        TurnCostTracker.tooltip(row.name, row.summary.toIntOrNull() ?: 1),
-                    )
-                }
-            else -> transcript.addError(row.text)
-        }
+        TranscriptEntryRenderer.render(
+            project = project,
+            transcript = transcript,
+            entry = entry,
+            isAlive = { entry in entries },
+            onRestoreCheckpoint = onRestoreCheckpoint,
+            handoffCallbacks = handoffCallbacks,
+        )
     }
 
     private fun renderHandoffEntry(
@@ -385,47 +281,14 @@ internal class TranscriptLedger(
         initialHandoff: AgentHandoff,
         description: String,
     ) {
-        val path = Path.of(initialHandoff.specPath)
-        transcript.addHandoff(
-            agentName = initialHandoff.agentName,
+        TranscriptEntryRenderer.renderHandoff(
+            project = project,
+            transcript = transcript,
+            entry = entry,
+            initialHandoff = initialHandoff,
             description = description,
-            specName = AgentPath.display(project, path),
-            state = initialHandoff.state,
-            onOpenSpec = {
-                val current = entry.row.handoff ?: initialHandoff
-                handoffCallbacks().onOpenSpec(current)
-            },
-            onProceed = {
-                val current = entry.row.handoff?.takeIf { !it.isSettled } ?: return@addHandoff false
-                handoffCallbacks().onProceed(current) { updated ->
-                    if (entry in entries) entry.row = entry.row.copy(handoff = updated)
-                }
-            },
-            onCancel = {
-                val current = entry.row.handoff?.takeIf { !it.isSettled } ?: return@addHandoff
-                handoffCallbacks().onCancel(current) { updated ->
-                    if (entry in entries) entry.row = entry.row.copy(handoff = updated)
-                }
-            },
-            onOpenChat = {
-                entry.row.handoff
-                    ?.childChatId
-                    ?.let { handoffCallbacks().onOpenChildChat(it) }
-            },
+            isAlive = { entry in entries },
+            handoffCallbacks = handoffCallbacks,
         )
     }
-
-    private fun stored(status: ChatTranscript.ToolStatus): String? =
-        when (status) {
-            ChatTranscript.ToolStatus.FAILED -> StoredRow.FAILED
-            ChatTranscript.ToolStatus.CANCELLED -> StoredRow.CANCELLED
-            else -> null
-        }
-
-    private fun toolStatus(saved: String?): ChatTranscript.ToolStatus =
-        when (saved) {
-            StoredRow.FAILED -> ChatTranscript.ToolStatus.FAILED
-            StoredRow.CANCELLED -> ChatTranscript.ToolStatus.CANCELLED
-            else -> ChatTranscript.ToolStatus.DONE
-        }
 }

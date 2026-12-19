@@ -1,25 +1,12 @@
 package com.github.piotrszybicki.independentintelijaiplugin.settings
 
-import com.github.piotrszybicki.independentintelijaiplugin.agents.AgentMcpSelection
-import com.github.piotrszybicki.independentintelijaiplugin.agents.AgentToolPolicy
-import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpService
-import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpTool
-import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillCatalog
-import com.github.piotrszybicki.independentintelijaiplugin.tools.ToolCatalog
-import com.intellij.openapi.progress.ProgressIndicator
-import com.intellij.openapi.progress.ProgressManager
-import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
-import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.ValidationInfo
-import com.intellij.ui.ColoredListCellRenderer
 import com.intellij.ui.JBColor
 import com.intellij.ui.JBSplitter
-import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
-import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.JBTextField
@@ -30,12 +17,9 @@ import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import javax.swing.DefaultComboBoxModel
-import javax.swing.DefaultListModel
 import javax.swing.JButton
 import javax.swing.JComponent
-import javax.swing.JList
 import javax.swing.JPanel
-import javax.swing.ListSelectionModel
 import javax.swing.ScrollPaneConstants
 
 internal class SubAgentsConfigTab(
@@ -45,41 +29,11 @@ internal class SubAgentsConfigTab(
 ) : WorkspaceConfigTab {
     override val title: String = "Sub-Agents"
 
-    private class Draft(
-        var name: String = "",
-        var description: String = "",
-        var prompt: String = "",
-        var tools: MutableList<String> = mutableListOf(),
-        var overrideMcpTools: Boolean = false,
-        var mcpTools: MutableList<String> = mutableListOf(),
-        var skills: MutableList<String> = mutableListOf(),
-        var configurationName: String = "",
-        var model: String = "",
-    )
-
     private var providerNames: List<String> = parseProviderNames(initialJsonText)
-    private val listModel = DefaultListModel<Draft>()
-    private val agentList =
-        JBList(listModel).apply {
-            selectionMode = ListSelectionModel.SINGLE_SELECTION
-            cellRenderer =
-                object : ColoredListCellRenderer<Draft>() {
-                    override fun customizeCellRenderer(
-                        list: JList<out Draft>,
-                        value: Draft,
-                        index: Int,
-                        selected: Boolean,
-                        hasFocus: Boolean,
-                    ) {
-                        append(
-                            value.name.ifBlank { "(unnamed agent)" },
-                            SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES,
-                        )
-                    }
-                }
-        }
+    private val draftList = SubAgentDraftList(initialState.agents)
+    private val agentList = draftList.component
 
-    private var activeDraft: Draft? = null
+    private var activeDraft: SubAgentDraftList.Draft? = null
     private var updating = false
 
     private val nameField = JBTextField(24)
@@ -109,67 +63,18 @@ internal class SubAgentsConfigTab(
 
     init {
         refillProviderCombo()
-        initialState.agents.forEach { entry ->
-            listModel.addElement(
-                Draft(
-                    name = entry.name,
-                    description = entry.description,
-                    prompt = entry.prompt,
-                    tools = entry.tools.toMutableList(),
-                    overrideMcpTools = entry.overrideMcpTools,
-                    mcpTools = entry.mcpTools.toMutableList(),
-                    skills = entry.skills.toMutableList(),
-                    configurationName = entry.configurationName,
-                    model = entry.model,
-                ),
-            )
-        }
         wireListeners()
-        if (listModel.size() > 0) {
-            agentList.selectedIndex = 0
-        } else {
-            loadDraft(null)
-        }
+        if (draftList.selectFirstIfPresent() == null) loadDraft(null)
     }
 
     override fun validate(): ValidationInfo? {
         commitCurrent()
-        val seen = mutableSetOf<String>()
-        for (index in 0 until listModel.size()) {
-            val draft = listModel.getElementAt(index)
-            val trimmed = draft.name.trim()
-            if (trimmed.isEmpty()) {
-                agentList.selectedIndex = index
-                return ValidationInfo("Each sub-agent must have a name.", nameField)
-            }
-            if (!seen.add(trimmed)) {
-                agentList.selectedIndex = index
-                return ValidationInfo("Duplicate sub-agent name \"$trimmed\".", nameField)
-            }
-        }
-        return null
+        return draftList.validate(nameField)
     }
 
     override fun applyTo(state: WorkspaceConfigurationState.State) {
         commitCurrent()
-        val updated = mutableListOf<WorkspaceConfigurationState.AgentRosterEntryState>()
-        for (index in 0 until listModel.size()) {
-            val draft = listModel.getElementAt(index)
-            updated.add(
-                WorkspaceConfigurationState.AgentRosterEntryState(
-                    name = draft.name.trim(),
-                    description = draft.description.trim(),
-                    prompt = draft.prompt.trim(),
-                    tools = cleanList(draft.tools),
-                    overrideMcpTools = draft.overrideMcpTools,
-                    mcpTools = cleanList(draft.mcpTools),
-                    skills = cleanList(draft.skills),
-                    configurationName = draft.configurationName.trim(),
-                    model = draft.model.trim(),
-                ),
-            )
-        }
-        state.agents = updated
+        state.agents = draftList.toRosterState()
     }
 
     override fun reloadFromJson(jsonText: String) {
@@ -272,135 +177,43 @@ internal class SubAgentsConfigTab(
 
     private fun chooseSkills() {
         val draft = activeDraft ?: return
-        val discovered = runCatching { SkillCatalog.scan(project).skills }.getOrDefault(emptyList())
-        if (discovered.isEmpty()) {
-            Messages.showInfoMessage(
-                project,
-                "No skills were found in this workspace's configured skill paths.",
-                "Select Skills",
-            )
-            return
+        SubAgentsToolPolicyPicker.chooseSkills(project, draft.skills) { selected ->
+            draft.skills = selected
+            refreshToolSummaries(draft)
         }
-        val dialog = SkillSelectionDialog(project, discovered, draft.skills.toSet(), emptyMeansAll = false)
-        if (!dialog.showAndGet()) return
-        draft.skills = dialog.selectedSkills.sorted().toMutableList()
-        refreshToolSummaries(draft)
     }
 
     private fun chooseBuiltInTools() {
         val draft = activeDraft ?: return
-        val initial = resolveInitialBuiltInTools(draft.tools)
-        val dialog = ToolSelectionDialog(project, initial)
-        if (!dialog.showAndGet()) return
-        draft.tools = dialog.selectedTools.sorted().toMutableList()
-        refreshToolSummaries(draft)
-    }
-
-    private fun resolveInitialBuiltInTools(configured: List<String>): Set<String> {
-        if (configured.isEmpty()) {
-            return ToolCatalog.parse(WorkspaceConfigurationState.getInstance(project).state.enabledTools)
+        SubAgentsToolPolicyPicker.chooseBuiltInTools(project, draft.tools) { selected ->
+            draft.tools = selected
+            refreshToolSummaries(draft)
         }
-        val policy = AgentToolPolicy.of(configured)
-        val allNames = ToolCatalog.entries.map { it.name }
-        val defaults = ToolCatalog.parse(WorkspaceConfigurationState.getInstance(project).state.enabledTools)
-        val base =
-            when {
-                policy.saysNothing -> defaults
-                policy.allowed != null || policy.takesAll || policy.denied.isNotEmpty() ->
-                    allNames.filterTo(mutableSetOf()) { policy.keeps(it) }
-                else -> defaults
-            }
-        return (base + policy.additions).filterTo(mutableSetOf()) { it !in policy.denied }
     }
 
     private fun chooseMcpTools() {
         val draft = activeDraft ?: return
-        var entries = emptyList<McpToolSelectionDialog.McpToolEntry>()
-        val task =
-            object : Task.Modal(project, "Loading MCP Tools", false) {
-                override fun run(indicator: ProgressIndicator) {
-                    indicator.isIndeterminate = true
-                    entries =
-                        runCatching {
-                            McpService
-                                .getInstance(project)
-                                .allTools()
-                                .filterIsInstance<McpTool>()
-                                .map { tool ->
-                                    McpToolSelectionDialog.McpToolEntry(
-                                        serverName = tool.serverName,
-                                        toolName = tool.toolName,
-                                        qualifiedName = tool.name,
-                                        description = tool.toolDescription,
-                                    )
-                                }
-                        }.getOrDefault(emptyList())
-                }
-
-                override fun onSuccess() {
-                    if (entries.isEmpty()) {
-                        Messages.showInfoMessage(
-                            project,
-                            "No connected MCP tools were found. Configure and enable an MCP server first.",
-                            "Select MCP Tools",
-                        )
-                        return
-                    }
-                    val preselected =
-                        if (draft.mcpTools.isEmpty()) {
-                            emptySet()
-                        } else {
-                            entries
-                                .filter { AgentMcpSelection.includes(draft.mcpTools, it.serverName, it.qualifiedName) }
-                                .mapTo(mutableSetOf()) { it.qualifiedName }
-                        }
-                    val dialog = McpToolSelectionDialog(project, entries, preselected)
-                    if (!dialog.showAndGet()) return
-                    draft.overrideMcpTools = true
-                    draft.mcpTools = dialog.selectedTools.sorted().toMutableList()
-                    overrideMcpBox.isSelected = true
-                    refreshToolSummaries(draft)
-                }
-            }
-        ProgressManager.getInstance().run(task)
+        SubAgentsToolPolicyPicker.chooseMcpTools(project, draft.mcpTools) { selected ->
+            draft.overrideMcpTools = true
+            draft.mcpTools = selected
+            overrideMcpBox.isSelected = true
+            refreshToolSummaries(draft)
+        }
     }
 
     private fun addAgent() {
         commitCurrent()
-        val draft = Draft(name = "new-agent-${listModel.size() + 1}")
-        listModel.addElement(draft)
-        agentList.selectedIndex = listModel.size() - 1
+        draftList.add()
     }
 
     private fun duplicateAgent() {
         commitCurrent()
-        val selected = agentList.selectedValue ?: return
-        val copy =
-            Draft(
-                name = "${selected.name}-copy",
-                description = selected.description,
-                prompt = selected.prompt,
-                tools = selected.tools.toMutableList(),
-                overrideMcpTools = selected.overrideMcpTools,
-                mcpTools = selected.mcpTools.toMutableList(),
-                skills = selected.skills.toMutableList(),
-                configurationName = selected.configurationName,
-                model = selected.model,
-            )
-        listModel.addElement(copy)
-        agentList.selectedIndex = listModel.size() - 1
+        draftList.duplicate()
     }
 
     private fun removeAgent() {
-        val index = agentList.selectedIndex
-        if (index < 0) return
         activeDraft = null
-        listModel.removeElementAt(index)
-        if (listModel.size() > 0) {
-            agentList.selectedIndex = index.coerceAtMost(listModel.size() - 1)
-        } else {
-            loadDraft(null)
-        }
+        if (!draftList.removeSelected()) loadDraft(null)
     }
 
     private fun commitCurrent() {
@@ -416,7 +229,7 @@ internal class SubAgentsConfigTab(
         agentList.repaint()
     }
 
-    private fun loadDraft(draft: Draft?) {
+    private fun loadDraft(draft: SubAgentDraftList.Draft?) {
         updating = true
         try {
             activeDraft = draft
@@ -459,15 +272,9 @@ internal class SubAgentsConfigTab(
         }
     }
 
-    private fun refreshToolSummaries(draft: Draft) {
+    private fun refreshToolSummaries(draft: SubAgentDraftList.Draft) {
         toolsSummaryLabel.text =
-            if (draft.tools.isEmpty()) {
-                "Inherits workspace defaults"
-            } else {
-                val preview = draft.tools.take(3).joinToString(", ")
-                val suffix = if (draft.tools.size > 3) " +${draft.tools.size - 3} more" else ""
-                "${draft.tools.size} selected ($preview$suffix)"
-            }
+            SubAgentsToolPolicyPicker.summarizeSelection(draft.tools, "Inherits workspace defaults")
         toolsSummaryLabel.toolTipText = draft.tools.joinToString(", ").ifBlank { "Inherits workspace default tools" }
         inheritToolsButton.isEnabled = draft.tools.isNotEmpty()
 
@@ -475,26 +282,15 @@ internal class SubAgentsConfigTab(
         chooseMcpToolsButton.isEnabled = mcpEnabled
         clearMcpToolsButton.isEnabled = mcpEnabled
         mcpToolsSummaryLabel.text =
-            when {
-                !mcpEnabled -> "Inherits workspace MCP defaults"
-                draft.mcpTools.isEmpty() -> "None (no MCP tools)"
-                else -> {
-                    val preview = draft.mcpTools.take(3).joinToString(", ")
-                    val suffix = if (draft.mcpTools.size > 3) " +${draft.mcpTools.size - 3} more" else ""
-                    "${draft.mcpTools.size} selected ($preview$suffix)"
-                }
+            if (!mcpEnabled) {
+                "Inherits workspace MCP defaults"
+            } else {
+                SubAgentsToolPolicyPicker.summarizeSelection(draft.mcpTools, "None (no MCP tools)")
             }
         mcpToolsSummaryLabel.toolTipText =
             if (!mcpEnabled) "Inherits workspace MCP defaults" else draft.mcpTools.joinToString(", ").ifBlank { "None" }
 
-        skillsSummaryLabel.text =
-            if (draft.skills.isEmpty()) {
-                "None"
-            } else {
-                val preview = draft.skills.take(3).joinToString(", ")
-                val suffix = if (draft.skills.size > 3) " +${draft.skills.size - 3} more" else ""
-                "${draft.skills.size} selected ($preview$suffix)"
-            }
+        skillsSummaryLabel.text = SubAgentsToolPolicyPicker.summarizeSelection(draft.skills, "None")
         skillsSummaryLabel.toolTipText = draft.skills.joinToString(", ").ifBlank { "No skills pre-enabled" }
         clearSkillsButton.isEnabled = draft.skills.isNotEmpty()
     }
@@ -511,13 +307,6 @@ internal class SubAgentsConfigTab(
         }
         model.addElement(item)
     }
-
-    private fun cleanList(items: List<String>): MutableList<String> =
-        items
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .toMutableList()
 
     private fun parseProviderNames(text: String): List<String> =
         runCatching { AgentConfiguration.parseAll(text).map { it.name } }.getOrDefault(emptyList())

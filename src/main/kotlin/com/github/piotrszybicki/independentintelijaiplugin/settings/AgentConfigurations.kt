@@ -13,9 +13,7 @@ import java.nio.file.Path
 @Service(Service.Level.PROJECT)
 class AgentConfigurations(
     private val project: Project,
-) : ConfigurationFile,
-    ConfigurationSections,
-    ConfigurationResolution {
+) {
     data class Loaded(
         val configurations: List<AgentConfiguration>,
         val error: String?,
@@ -67,21 +65,15 @@ class AgentConfigurations(
             return configurationError()?.let { "$it $setupInstructions" }
         }
 
-    override fun createIfMissing(): Path? {
+    fun createIfMissing(): Path? {
         val file = path ?: return null
         return file.takeIf { Files.isRegularFile(it) }
     }
 
-    override fun virtualFile(): VirtualFile? =
+    fun virtualFile(): VirtualFile? =
         createIfMissing()?.let { LocalFileSystem.getInstance().refreshAndFindFileByIoFile(it.toFile()) }
 
-    override fun rewrite(
-        configurations: List<AgentConfiguration>,
-        database: UsageDatabaseConfig,
-    ): String? =
-        "Configuration is read from \$${AgentConfiguration.PATH_ENV_VAR} only and is never written by the plugin."
-
-    override fun text(): String? {
+    fun text(): String? {
         val file = path?.takeIf { Files.exists(it) } ?: return null
         val onDisk = runCatching { Files.readString(file) }.getOrNull()
         val virtualFile = LocalFileSystem.getInstance().findFileByIoFile(file.toFile()) ?: return onDisk
@@ -90,7 +82,7 @@ class AgentConfigurations(
         } ?: onDisk
     }
 
-    override fun load(): Loaded {
+    fun load(): Loaded {
         val file = path ?: return Loaded(emptyList(), unavailableReason ?: "A configuration file is required.")
         if (!Files.exists(file)) return Loaded(emptyList(), notThere())
         return try {
@@ -129,7 +121,7 @@ class AgentConfigurations(
         return state
     }
 
-    override fun usageDatabase(): LoadedDatabase {
+    fun usageDatabase(): LoadedDatabase {
         val state = workspaceState()
         val file = path ?: return LoadedDatabase(UsageDatabaseConfig("", state.usageDatabaseEnabled), null)
         if (!Files.exists(file)) return LoadedDatabase(UsageDatabaseConfig("", state.usageDatabaseEnabled), null)
@@ -143,19 +135,18 @@ class AgentConfigurations(
         }
     }
 
-    override fun findInFiles(): LoadedFindInFiles =
+    fun findInFiles(): LoadedFindInFiles =
         LoadedFindInFiles(WorkspaceConfigurationMerger.toSections(workspaceState()).findInFiles, null)
 
-    override fun agents(): LoadedAgents =
-        LoadedAgents(WorkspaceConfigurationMerger.toSections(workspaceState()).agents, null)
+    fun agents(): LoadedAgents = LoadedAgents(WorkspaceConfigurationMerger.toSections(workspaceState()).agents, null)
 
-    override fun summarizer(): LoadedSummarizer =
+    fun summarizer(): LoadedSummarizer =
         LoadedSummarizer(WorkspaceConfigurationMerger.toSections(workspaceState()).summarizer, null)
 
-    override fun conversationDefaults(): LoadedConversationDefaults =
+    fun conversationDefaults(): LoadedConversationDefaults =
         LoadedConversationDefaults(WorkspaceConfigurationMerger.toSections(workspaceState()).conversationDefaults, null)
 
-    override fun resolve(
+    fun resolve(
         configurationName: String,
         modelName: String,
     ): AgentConfiguration {

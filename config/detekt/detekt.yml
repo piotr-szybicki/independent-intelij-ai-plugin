@@ -10,7 +10,8 @@ project-rules:
 
 complexity:
   CognitiveComplexMethod:
-    active: false
+    active: true
+    allowedComplexity: 20
 
   ComplexInterface:
     active: true
@@ -19,18 +20,18 @@ complexity:
     includePrivateDeclarations: true
 
   CyclomaticComplexMethod:
-    allowedComplexity: 35
+    allowedComplexity: 15
 
   ComplexCondition:
     allowedConditions: 4
 
   LargeClass:
-    # IntelliJ UI adapters are necessarily declarative and line-heavy. Structural
-    # size is enforced by the artifact and function-surface rules instead.
-    active: false
+    active: true
+    allowedLines: 350
 
   LongMethod:
-    active: false
+    active: true
+    allowedLines: 60
 
   LongParameterList:
     allowedFunctionParameters: 8
@@ -51,16 +52,16 @@ complexity:
     active: false
 
   TooManyFunctions:
-    # Limit each callable API surface. Private helpers remain an implementation
-    # detail; file-level artifact size is enforced independently above.
-    allowedFunctionsPerFile: 4
-    allowedFunctionsPerClass: 4
-    allowedFunctionsPerInterface: 4
-    allowedFunctionsPerObject: 4
-    allowedFunctionsPerEnum: 4
+    # Allow cohesive API surfaces without forcing single-implementor shard
+    # interfaces to work around an artificial override exemption.
+    allowedFunctionsPerFile: 12
+    allowedFunctionsPerClass: 12
+    allowedFunctionsPerInterface: 12
+    allowedFunctionsPerObject: 12
+    allowedFunctionsPerEnum: 12
     ignorePrivate: true
     ignoreInternal: false
-    ignoreOverridden: true
+    ignoreOverridden: false
 
 style:
   LoopWithTooManyJumpStatements:

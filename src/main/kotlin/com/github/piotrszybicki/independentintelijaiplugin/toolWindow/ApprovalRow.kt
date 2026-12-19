@@ -90,85 +90,73 @@ internal class ApprovalRow(
 
     private fun buildControls(request: ApprovalRequest) {
         val buttons = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply { isOpaque = false }
+        buttons.add(
+            actionButton(denyLabel(request), "approval.deny", KeyEvent.VK_D, "Deny (Esc)") {
+                submit(ApprovalDecision.Denied())
+            },
+        )
+        buttons.add(
+            actionButton(approveLabel(request), "approval.approve", KeyEvent.VK_R) {
+                submit(ApprovalDecision.Approved(ApprovalScope.ONCE))
+            },
+        )
+        addScopeButtons(buttons, request)
+        controls.add(buttons)
+        if (supportsDenyMessage(request)) controls.add(buildDenyMessageRow())
+    }
 
-        val denyButton =
-            JButton(denyLabel(request)).apply {
-                name = "approval.deny"
-                mnemonic = KeyEvent.VK_D
-                toolTipText = "Deny (Esc)"
-                getAccessibleContext().accessibleName = denyLabel(request)
-                addActionListener { submit(ApprovalDecision.Denied()) }
-            }
-        buttons.add(denyButton)
+    private fun actionButton(
+        text: String,
+        componentName: String,
+        mnemonicKey: Int? = null,
+        tooltip: String? = null,
+        onClick: () -> Unit,
+    ): JButton =
+        JButton(text).apply {
+            name = componentName
+            if (mnemonicKey != null) mnemonic = mnemonicKey
+            if (tooltip != null) toolTipText = tooltip
+            getAccessibleContext().accessibleName = text
+            addActionListener { onClick() }
+        }
 
-        val approveText = approveLabel(request)
-        val approveButton =
-            JButton(approveText).apply {
-                name = "approval.approve"
-                mnemonic = KeyEvent.VK_R
-                getAccessibleContext().accessibleName = approveText
-                addActionListener { submit(ApprovalDecision.Approved(ApprovalScope.ONCE)) }
-            }
-        buttons.add(approveButton)
-
+    private fun addScopeButtons(
+        buttons: JPanel,
+        request: ApprovalRequest,
+    ) {
         when (request) {
-            is ApprovalRequest.ShellCommand -> {
+            is ApprovalRequest.ShellCommand ->
                 buttons.add(
-                    JButton("Always for this chat").apply {
-                        name = "approval.alwaysChat"
-                        mnemonic = KeyEvent.VK_A
-                        getAccessibleContext().accessibleName = "Always for this chat"
-                        addActionListener {
-                            submit(ApprovalDecision.Approved(ApprovalScope.ALWAYS_CATEGORY_IN_CHAT))
-                        }
+                    actionButton("Always for this chat", "approval.alwaysChat", KeyEvent.VK_A) {
+                        submit(ApprovalDecision.Approved(ApprovalScope.ALWAYS_CATEGORY_IN_CHAT))
                     },
                 )
-            }
             is ApprovalRequest.McpTool -> {
                 buttons.add(
-                    JButton("Always this tool").apply {
-                        name = "approval.alwaysTool"
-                        getAccessibleContext().accessibleName = "Always this tool"
-                        addActionListener {
-                            submit(ApprovalDecision.Approved(ApprovalScope.ALWAYS_THIS_TOOL))
-                        }
+                    actionButton("Always this tool", "approval.alwaysTool") {
+                        submit(ApprovalDecision.Approved(ApprovalScope.ALWAYS_THIS_TOOL))
                     },
                 )
                 buttons.add(
-                    JButton("Always any MCP tool").apply {
-                        name = "approval.alwaysChat"
-                        getAccessibleContext().accessibleName = "Always any MCP tool"
-                        addActionListener {
-                            submit(ApprovalDecision.Approved(ApprovalScope.ALWAYS_CATEGORY_IN_CHAT))
-                        }
+                    actionButton("Always any MCP tool", "approval.alwaysChat") {
+                        submit(ApprovalDecision.Approved(ApprovalScope.ALWAYS_CATEGORY_IN_CHAT))
                     },
                 )
             }
             else -> Unit
         }
+    }
 
-        controls.add(buttons)
-
-        if (supportsDenyMessage(request)) {
-            denyMessageField.putClientProperty(
-                "JTextField.placeholderText",
-                "Or deny with a message to the model...",
-            )
-            denyMessageField.getAccessibleContext().accessibleName = "Deny with message to the model"
-            val sendDeny =
-                JButton("Deny & Send").apply {
-                    name = "approval.denySend"
-                    getAccessibleContext().accessibleName = "Deny and send message"
-                    addActionListener { submitDenyWithMessage() }
-                }
-            denyMessageField.addActionListener { submitDenyWithMessage() }
-            val inputRow =
-                JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
-                    isOpaque = false
-                    add(denyMessageField, BorderLayout.CENTER)
-                    add(sendDeny, BorderLayout.EAST)
-                }
-            controls.add(inputRow)
+    private fun buildDenyMessageRow(): JPanel {
+        denyMessageField.putClientProperty("JTextField.placeholderText", "Or deny with a message to the model...")
+        denyMessageField.getAccessibleContext().accessibleName = "Deny with message to the model"
+        denyMessageField.addActionListener { submitDenyWithMessage() }
+        val sendDeny = actionButton("Deny & Send", "approval.denySend") { submitDenyWithMessage() }
+        sendDeny.getAccessibleContext().accessibleName = "Deny and send message"
+        return JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+            isOpaque = false
+            add(denyMessageField, BorderLayout.CENTER)
+            add(sendDeny, BorderLayout.EAST)
         }
     }
 
@@ -221,73 +209,97 @@ internal class ApprovalRow(
             val codeBg = ChatColors.hex(ChatColors.codeBackground)
             val mutedHex = ChatColors.hex(ChatColors.muted)
             return when (request) {
-                is ApprovalRequest.ShellCommand ->
-                    buildString {
-                        append("<pre style=\"background:$codeBg;padding:6px;margin:4px 0;\">")
-                        append(escape(request.command))
-                        append("</pre>")
-                        append("<div style=\"color:$mutedHex;font-size:90%;\">")
-                        append("Directory: <code>${escape(request.workingDirectory)}</code>")
-                        append(" &middot; Shell: ${escape(request.shellDialect)}")
-                        append("<br>${escape(request.waitDescription)}")
-                        append("<br>Runs with your account's permissions and is not limited to the project.")
-                        append("</div>")
-                    }
-                is ApprovalRequest.McpTool ->
-                    buildString {
-                        append("<div><b>${escape(request.mcpToolName)}</b> on server ")
-                        append("<b>${escape(request.serverName)}</b></div>")
-                        append("<pre style=\"background:$codeBg;padding:6px;margin:4px 0;\">")
-                        append(escape(request.formattedArguments))
-                        append("</pre>")
-                        append("<div style=\"color:$mutedHex;font-size:90%;\">")
-                        if (request.isStdio) {
-                            append(
-                                "Runs as a local process (<code>${escape(request.targetOrUrl)}</code>) " +
-                                    "with your account's permissions.",
-                            )
-                        } else {
-                            append(
-                                "Arguments are sent to <code>${escape(request.targetOrUrl)}</code>, " +
-                                    "which is outside this machine.",
-                            )
-                        }
-                        append("</div>")
-                    }
-                is ApprovalRequest.IdeAction ->
-                    buildString {
-                        append("<div><b>${escape(request.label)}</b> ")
-                        append("<span style=\"color:$mutedHex;\">(${escape(request.actionId)})</span></div>")
-                        request.reason?.let {
-                            append("<div style=\"margin-top:4px;\">Why: ${escape(it)}</div>")
-                        }
-                        append("<div style=\"color:$mutedHex;font-size:90%;margin-top:4px;\">")
-                        append(
-                            "Runs against the current project and editor with your permissions. " +
-                                "Use IDE Undo to revert.",
-                        )
-                        append("</div>")
-                    }
-                is ApprovalRequest.LibrarySources ->
-                    buildString {
-                        append("<div>Download and attach sources for <b>${escape(request.library)}</b></div>")
-                        append("<div style=\"color:$mutedHex;font-size:90%;margin-top:4px;\">")
-                        append("Action: ${escape(request.actionLabel)} &middot; Waits up to ${request.timeoutSeconds}s")
-                        append("<br>Downloads over the network and modifies your project's library configuration.")
-                        append("</div>")
-                    }
-                is ApprovalRequest.ToolCallLimit ->
-                    buildString {
-                        append(
-                            "<div>The assistant has made <b>${request.usedRounds}</b> rounds of tool calls " +
-                                "on this message and is still going.</div>",
-                        )
-                        append("<div style=\"color:$mutedHex;font-size:90%;margin-top:4px;\">")
-                        append("Keep going to continue from here, or stop to end the turn.")
-                        append("</div>")
-                    }
+                is ApprovalRequest.ShellCommand -> formatShellSummary(request, codeBg, mutedHex)
+                is ApprovalRequest.McpTool -> formatMcpSummary(request, codeBg, mutedHex)
+                is ApprovalRequest.IdeAction -> formatIdeActionSummary(request, mutedHex)
+                is ApprovalRequest.LibrarySources -> formatLibrarySourcesSummary(request, mutedHex)
+                is ApprovalRequest.ToolCallLimit -> formatToolLimitSummary(request, mutedHex)
             }
         }
+
+        private fun formatShellSummary(
+            request: ApprovalRequest.ShellCommand,
+            codeBg: String,
+            mutedHex: String,
+        ): String =
+            buildString {
+                append("<pre style=\"background:$codeBg;padding:6px;margin:4px 0;\">")
+                append(escape(request.command))
+                append("</pre>")
+                append("<div style=\"color:$mutedHex;font-size:90%;\">")
+                append("Directory: <code>${escape(request.workingDirectory)}</code>")
+                append(" &middot; Shell: ${escape(request.shellDialect)}")
+                append("<br>${escape(request.waitDescription)}")
+                append("<br>Runs with your account's permissions and is not limited to the project.")
+                append("</div>")
+            }
+
+        private fun formatMcpSummary(
+            request: ApprovalRequest.McpTool,
+            codeBg: String,
+            mutedHex: String,
+        ): String =
+            buildString {
+                append("<div><b>${escape(request.mcpToolName)}</b> on server ")
+                append("<b>${escape(request.serverName)}</b></div>")
+                append("<pre style=\"background:$codeBg;padding:6px;margin:4px 0;\">")
+                append(escape(request.formattedArguments))
+                append("</pre>")
+                append("<div style=\"color:$mutedHex;font-size:90%;\">")
+                if (request.isStdio) {
+                    append(
+                        "Runs as a local process (<code>${escape(request.targetOrUrl)}</code>) " +
+                            "with your account's permissions.",
+                    )
+                } else {
+                    append(
+                        "Arguments are sent to <code>${escape(request.targetOrUrl)}</code>, " +
+                            "which is outside this machine.",
+                    )
+                }
+                append("</div>")
+            }
+
+        private fun formatIdeActionSummary(
+            request: ApprovalRequest.IdeAction,
+            mutedHex: String,
+        ): String =
+            buildString {
+                append("<div><b>${escape(request.label)}</b> ")
+                append("<span style=\"color:$mutedHex;\">(${escape(request.actionId)})</span></div>")
+                request.reason?.let {
+                    append("<div style=\"margin-top:4px;\">Why: ${escape(it)}</div>")
+                }
+                append("<div style=\"color:$mutedHex;font-size:90%;margin-top:4px;\">")
+                append("Runs against the current project and editor with your permissions. Use IDE Undo to revert.")
+                append("</div>")
+            }
+
+        private fun formatLibrarySourcesSummary(
+            request: ApprovalRequest.LibrarySources,
+            mutedHex: String,
+        ): String =
+            buildString {
+                append("<div>Download and attach sources for <b>${escape(request.library)}</b></div>")
+                append("<div style=\"color:$mutedHex;font-size:90%;margin-top:4px;\">")
+                append("Action: ${escape(request.actionLabel)} &middot; Waits up to ${request.timeoutSeconds}s")
+                append("<br>Downloads over the network and modifies your project's library configuration.")
+                append("</div>")
+            }
+
+        private fun formatToolLimitSummary(
+            request: ApprovalRequest.ToolCallLimit,
+            mutedHex: String,
+        ): String =
+            buildString {
+                append(
+                    "<div>The assistant has made <b>${request.usedRounds}</b> rounds of tool calls " +
+                        "on this message and is still going.</div>",
+                )
+                append("<div style=\"color:$mutedHex;font-size:90%;margin-top:4px;\">")
+                append("Keep going to continue from here, or stop to end the turn.")
+                append("</div>")
+            }
 
         private fun approveLabel(request: ApprovalRequest): String =
             when (request) {

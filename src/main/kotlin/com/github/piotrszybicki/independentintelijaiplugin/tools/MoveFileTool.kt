@@ -64,7 +64,6 @@ class MoveFileTool(
     override fun execute(input: JsonObject): String {
         val fromPath = input.get("from")?.asString ?: return "Error: missing 'from'"
         val toPath = input.get("to")?.asString ?: return "Error: missing 'to'"
-
         val source =
             PsiTargets.resolveProjectPath(project, fromPath)
                 ?: return "Error: path is outside the project directory: $fromPath"
@@ -72,20 +71,10 @@ class MoveFileTool(
             PsiTargets.resolveProjectPath(project, toPath)
                 ?: return "Error: path is outside the project directory: $toPath"
 
-        if (!source.exists()) return "Error: file not found: $fromPath"
-        if (source.isDirectory) return "Error: $fromPath is a directory; move its files individually"
-        if (target.exists()) return "Error: $toPath already exists"
-        if (target.name.isEmpty()) return "Error: 'to' has no file name: $toPath"
-        if (source == target) return "Error: 'from' and 'to' are the same file"
+        validateMove(source, target, fromPath, toPath)?.let { return it }
 
-        val sourceDir = source.parentFile
-        val targetDir = target.parentFile
-        val renaming = source.name != target.name
-        val moving = sourceDir != targetDir
-
-        val renameFirst = !File(sourceDir, target.name).exists()
-        val moveFirst = !File(targetDir, source.name).exists()
-        if (renaming && moving && !renameFirst && !moveFirst) {
+        val plan = MovePlan.of(source, target)
+        if (plan.blocked) {
             return "Error: cannot move and rename in one step -- both $fromPath's name in the target " +
                 "directory and ${target.name} in the source directory are taken. Move to a free " +
                 "intermediate path first."
@@ -94,42 +83,83 @@ class MoveFileTool(
         val vf =
             PsiTargets.resolveProjectFile(project, fromPath)
                 ?: return "Error: $fromPath is not loaded in the IDE's file system"
-
         val targetDirVf =
-            createDirectory(targetDir.path)
-                ?: return "Error: cannot create target directory ${targetDir.path}"
+            createDirectory(target.parentFile.path)
+                ?: return "Error: cannot create target directory ${target.parentFile.path}"
 
         val psiFile =
-            ReadAction.computeBlocking<PsiFile?, RuntimeException> {
-                PsiManager
-                    .getInstance(
-                        project,
-                    ).findFile(vf)
-            }
+            ReadAction.computeBlocking<PsiFile?, RuntimeException> { PsiManager.getInstance(project).findFile(vf) }
         val psiDir =
             ReadAction.computeBlocking<PsiDirectory?, RuntimeException> {
                 PsiManager.getInstance(project).findDirectory(targetDirVf)
             }
 
+        performMove(vf, targetDirVf, psiFile, psiDir, target.name, plan)?.let {
+            return "Error moving $fromPath to $toPath: $it"
+        }
+        return "Moved $fromPath to $toPath."
+    }
+
+    private data class MovePlan(
+        val renaming: Boolean,
+        val moving: Boolean,
+        val renameFirst: Boolean,
+        val blocked: Boolean,
+    ) {
+        companion object {
+            fun of(
+                source: File,
+                target: File,
+            ): MovePlan {
+                val renaming = source.name != target.name
+                val moving = source.parentFile != target.parentFile
+                val renameFirst = !File(source.parentFile, target.name).exists()
+                val moveFirst = !File(target.parentFile, source.name).exists()
+                return MovePlan(renaming, moving, renameFirst, renaming && moving && !renameFirst && !moveFirst)
+            }
+        }
+    }
+
+    private fun validateMove(
+        source: File,
+        target: File,
+        fromPath: String,
+        toPath: String,
+    ): String? =
+        when {
+            !source.exists() -> "Error: file not found: $fromPath"
+            source.isDirectory -> "Error: $fromPath is a directory; move its files individually"
+            target.exists() -> "Error: $toPath already exists"
+            target.name.isEmpty() -> "Error: 'to' has no file name: $toPath"
+            source == target -> "Error: 'from' and 'to' are the same file"
+            else -> null
+        }
+
+    private fun performMove(
+        vf: com.intellij.openapi.vfs.VirtualFile,
+        targetDirVf: com.intellij.openapi.vfs.VirtualFile,
+        psiFile: PsiFile?,
+        psiDir: PsiDirectory?,
+        targetName: String,
+        plan: MovePlan,
+    ): String? {
         var error: String? = null
         ApplicationManager.getApplication().invokeAndWait {
             try {
                 if (psiFile == null || psiDir == null) {
-                    moveOnDisk(vf, targetDirVf, target.name)
-                } else if (renameFirst) {
-                    if (renaming) rename(psiFile, target.name)
-                    if (moving) move(psiFile, psiDir)
+                    moveOnDisk(vf, targetDirVf, targetName)
+                } else if (plan.renameFirst) {
+                    if (plan.renaming) rename(psiFile, targetName)
+                    if (plan.moving) move(psiFile, psiDir)
                 } else {
-                    if (moving) move(psiFile, psiDir)
-                    if (renaming) rename(psiFile, target.name)
+                    if (plan.moving) move(psiFile, psiDir)
+                    if (plan.renaming) rename(psiFile, targetName)
                 }
             } catch (e: Exception) {
-                error = "Error moving $fromPath to $toPath: ${e.message}"
+                error = e.message
             }
         }
-        error?.let { return it }
-
-        return "Moved $fromPath to $toPath."
+        return error
     }
 
     private fun rename(

@@ -3,7 +3,6 @@ package com.github.piotrszybicki.independentintelijaiplugin.settings
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
-import com.google.gson.JsonParser
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -66,8 +65,30 @@ data class AgentConfiguration(
 
     companion object {
         const val FILE_NAME = "independent-ai-plugin-settings.json"
-
         const val PATH_ENV_VAR = "INTELIJ_AI_SETTINGS"
+        const val SETUP_INSTRUCTIONS =
+            "Set INTELIJ_AI_SETTINGS to the absolute path of an independent-ai-plugin-settings.json file, " +
+                "then restart the IDE."
+
+        const val DEFAULT_MODEL = "gpt-5"
+        const val DEFAULT_ENDPOINT_URL = "https://api.openai.com/v1/responses"
+        const val DEFAULT_CONTEXT_WINDOW = 200_000
+        const val DEFAULT_REQUEST_TIMEOUT_SECONDS = 60
+
+        internal const val CONFIGURATIONS = "providers"
+        internal const val NAME = "name"
+        internal const val MODEL = "default-model"
+        internal const val MODELS = "models"
+        internal const val URL = "url"
+        internal const val TOKEN = "token"
+        internal const val HEADER_TYPE = "header-type"
+        internal const val PROTOCOL = "protocol"
+        internal const val THINKING = "thinking"
+        internal const val EFFORT = "effort"
+        internal const val CONTEXT_WINDOW = "context-window"
+        internal const val REQUEST_TIMEOUT = "request-timeout-seconds"
+        internal const val CUSTOMIZATIONS = "additional-customizations"
+        internal const val EXTRA_HEADERS = "extra-headers"
 
         fun environmentProblem(raw: String?): String? {
             val trimmed = raw?.trim().orEmpty()
@@ -77,10 +98,6 @@ data class AgentConfiguration(
                 else -> null
             }
         }
-
-        const val SETUP_INSTRUCTIONS =
-            "Set INTELIJ_AI_SETTINGS to the absolute path of an independent-ai-plugin-settings.json file, " +
-                "then restart the IDE."
 
         fun configuredPath(raw: String?): Path? {
             val trimmed = raw?.trim().orEmpty()
@@ -97,27 +114,6 @@ data class AgentConfiguration(
             val path = candidate.normalize()
             return path.takeUnless { Files.isDirectory(it) }
         }
-
-        const val DEFAULT_MODEL = "gpt-5"
-        const val DEFAULT_ENDPOINT_URL = "https://api.openai.com/v1/responses"
-        const val DEFAULT_CONTEXT_WINDOW = 200_000
-
-        const val DEFAULT_REQUEST_TIMEOUT_SECONDS = 60
-
-        private const val CONFIGURATIONS = "providers"
-        private const val NAME = "name"
-        private const val MODEL = "default-model"
-        private const val MODELS = "models"
-        private const val URL = "url"
-        private const val TOKEN = "token"
-        private const val HEADER_TYPE = "header-type"
-        private const val PROTOCOL = "protocol"
-        private const val THINKING = "thinking"
-        private const val EFFORT = "effort"
-        private const val CONTEXT_WINDOW = "context-window"
-        private const val REQUEST_TIMEOUT = "request-timeout-seconds"
-        private const val CUSTOMIZATIONS = "additional-customizations"
-        private const val EXTRA_HEADERS = "extra-headers"
 
         val DEFAULT =
             AgentConfiguration(
@@ -137,144 +133,7 @@ data class AgentConfiguration(
 
         val STARTER = listOf(DEFAULT)
 
-        fun parseAll(text: String): List<AgentConfiguration> {
-            if (text.isBlank()) return emptyList()
-
-            val root =
-                try {
-                    JsonParser.parseString(text)
-                } catch (e: Exception) {
-                    throw AgentConfigurationException("not valid JSON: ${e.message}")
-                }
-
-            val array: JsonArray =
-                when {
-                    root == null || root.isJsonNull -> throw AgentConfigurationException("empty")
-                    root.isJsonArray -> root.asJsonArray
-                    root.isJsonObject ->
-                        root.asJsonObject.get(CONFIGURATIONS)?.let {
-                            if (it.isJsonArray) {
-                                it.asJsonArray
-                            } else {
-                                throw AgentConfigurationException("\"$CONFIGURATIONS\" must be an array")
-                            }
-                        } ?: throw AgentConfigurationException("expected a \"$CONFIGURATIONS\" array at the top level")
-                    else -> throw AgentConfigurationException("expected a JSON object at the top level")
-                }
-
-            val seen = mutableSetOf<String>()
-            return array.mapIndexed { index, element ->
-                if (!element.isJsonObject) {
-                    throw AgentConfigurationException("configuration ${index + 1} must be an object")
-                }
-                parseOne(index, element.asJsonObject).also {
-                    if (!seen.add(it.name)) {
-                        throw AgentConfigurationException("two configurations are both called \"${it.name}\"")
-                    }
-                }
-            }
-        }
-
-        private fun parseOne(
-            index: Int,
-            entry: JsonObject,
-        ): AgentConfiguration {
-            val where = "configuration ${index + 1}"
-            rejectOldModel(entry, where)
-            val name = entry.string(NAME).orEmpty().trim()
-            if (name.isBlank()) throw AgentConfigurationException("$where has no \"$NAME\"")
-
-            val url = entry.string(URL).orEmpty().trim()
-            if (url.isBlank()) throw AgentConfigurationException("\"$name\" has no \"$URL\"")
-
-            val listed = entry.strings(name, MODELS)
-            val model =
-                entry
-                    .string(MODEL)
-                    ?.trim()
-                    .orEmpty()
-                    .ifBlank { listed.firstOrNull().orEmpty() }
-            if (model.isBlank()) {
-                throw AgentConfigurationException("\"$name\" has no \"$MODEL\" and no \"$MODELS\"")
-            }
-            val models = if (model in listed) listed else listOf(model) + listed
-
-            val detected = ProviderProfile.detect(url)
-
-            val protocolName = entry.string(PROTOCOL)?.trim()
-            val protocol =
-                when {
-                    protocolName.isNullOrBlank() -> detected?.protocol ?: WireProtocol.OPENAI_RESPONSES
-                    else ->
-                        WireProtocol.parse(protocolName)
-                            ?: throw AgentConfigurationException(
-                                "\"$name\" has an unknown \"$PROTOCOL\" of \"$protocolName\" -- expected one of " +
-                                    WireProtocol.entries.joinToString(", ") { it.wireName },
-                            )
-                }
-
-            val headerType = entry.string(HEADER_TYPE)?.trim()
-            val authScheme =
-                when {
-                    headerType.isNullOrBlank() -> detected?.authScheme ?: AuthScheme.BEARER
-                    else ->
-                        AuthScheme.parse(headerType)
-                            ?: throw AgentConfigurationException(
-                                "\"$name\" has an unknown \"$HEADER_TYPE\" of \"$headerType\" -- expected one of " +
-                                    AuthScheme.entries.joinToString(", ") { it.headerName },
-                            )
-                }
-
-            val thinkingName = entry.string(THINKING)?.trim()
-            val thinking =
-                when {
-                    thinkingName.isNullOrBlank() -> ProviderProfile.defaultThinking(protocol)
-                    else ->
-                        ThinkingMode.parse(thinkingName)
-                            ?: throw AgentConfigurationException(
-                                "\"$name\" has an unknown \"$THINKING\" of \"$thinkingName\" -- expected " +
-                                    ThinkingMode.entries.joinToString(", ") { it.fileName },
-                            )
-                }
-
-            val effortName = entry.string(EFFORT)?.trim()
-            val effort =
-                when {
-                    effortName.isNullOrBlank() -> Effort.MEDIUM
-                    else ->
-                        Effort.parse(effortName)
-                            ?: throw AgentConfigurationException(
-                                "\"$name\" has an unknown \"$EFFORT\" of \"$effortName\" -- expected one of " +
-                                    Effort.entries.joinToString(", ") { it.fileName },
-                            )
-                }
-
-            val customizations = entry.get(CUSTOMIZATIONS)?.takeIf { it.isJsonObject }?.asJsonObject
-
-            return AgentConfiguration(
-                name = name,
-                model = model,
-                models = models,
-                url = url,
-                token = entry.string(TOKEN).orEmpty().trim(),
-                authScheme = authScheme,
-                protocol = protocol,
-                thinking = thinking,
-                effort = effort,
-                contextWindowTokens = entry.int(name, CONTEXT_WINDOW, DEFAULT_CONTEXT_WINDOW, minimum = 0),
-                requestTimeoutSeconds = entry.int(name, REQUEST_TIMEOUT, DEFAULT_REQUEST_TIMEOUT_SECONDS, minimum = 1),
-                extraHeaders = customizations?.stringMap(name, EXTRA_HEADERS).orEmpty(),
-            )
-        }
-
-        private fun rejectOldModel(
-            entry: JsonObject,
-            where: String,
-        ) {
-            if (entry.has("model")) {
-                throw AgentConfigurationException("$where uses obsolete \"model\"; use \"default-model\"")
-            }
-        }
+        fun parseAll(text: String): List<AgentConfiguration> = AgentConfigurationParser.parseAll(text)
 
         fun render(
             configurations: List<AgentConfiguration>,
@@ -290,57 +149,6 @@ data class AgentConfiguration(
                 .disableHtmlEscaping()
                 .create()
                 .toJson(root) + "\n"
-        }
-
-        private fun JsonObject.string(field: String): String? = get(field)?.takeIf { it.isJsonPrimitive }?.asString
-
-        private fun JsonObject.int(
-            configuration: String,
-            field: String,
-            fallback: Int,
-            minimum: Int,
-        ): Int {
-            val element = get(field) ?: return fallback
-            val value =
-                element
-                    .takeIf { it.isJsonPrimitive }
-                    ?.asString
-                    ?.trim()
-                    ?.toIntOrNull()
-                    ?: throw AgentConfigurationException("\"$configuration\".$field must be a whole number")
-            if (value < minimum) {
-                throw AgentConfigurationException("\"$configuration\".$field must be at least $minimum")
-            }
-            return value
-        }
-
-        private fun JsonObject.strings(
-            configuration: String,
-            field: String,
-        ): List<String> {
-            val element = get(field) ?: return emptyList()
-            if (!element.isJsonArray) {
-                throw AgentConfigurationException("\"$configuration\".$field must be an array of names")
-            }
-            return element.asJsonArray
-                .filter { it.isJsonPrimitive }
-                .map { it.asString.trim() }
-                .filter { it.isNotBlank() }
-                .distinct()
-        }
-
-        private fun JsonObject.stringMap(
-            configuration: String,
-            field: String,
-        ): Map<String, String> {
-            val element = get(field) ?: return emptyMap()
-            if (!element.isJsonObject) {
-                throw AgentConfigurationException("\"$configuration\".$field must be an object of header name to value")
-            }
-            return element.asJsonObject
-                .entrySet()
-                .filter { it.value.isJsonPrimitive }
-                .associate { (key, value) -> key to value.asString }
         }
     }
 }

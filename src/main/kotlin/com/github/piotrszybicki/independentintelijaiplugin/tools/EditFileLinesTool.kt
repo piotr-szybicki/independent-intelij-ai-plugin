@@ -94,24 +94,19 @@ class EditFileLinesTool(
             )
         }
 
+    private data class EditRequest(
+        val path: String,
+        val mode: String,
+        val startLine: Int,
+        val endLine: Int,
+        val content: String,
+    )
+
     override fun execute(input: JsonObject): String {
-        val path = input.get("path")?.asString ?: return "Error: missing 'path'"
-        val mode = input.get("mode")?.asString ?: return "Error: missing 'mode'"
-        if (mode != REPLACE && mode != INSERT) {
-            return "Error: mode must be '$REPLACE' or '$INSERT', got '$mode'"
-        }
-        val startLine = input.get("start_line")?.asInt ?: return "Error: missing 'start_line'"
-        val rawContent = input.get("content")?.asString ?: return "Error: missing 'content'"
-        if (mode == REPLACE && input.get("end_line") == null) {
-            return "Error: 'end_line' is required when mode is '$REPLACE'"
-        }
-        val endLine = input.get("end_line")?.asInt ?: startLine
-
-        val content = rawContent.replace("\r\n", "\n").replace('\r', '\n')
-
+        val request = parseRequest(input) ?: return parseError(input)
         val vf =
-            PsiTargets.resolveProjectFile(project, path)
-                ?: return "Error: file not found or outside project: $path"
+            PsiTargets.resolveProjectFile(project, request.path)
+                ?: return "Error: file not found or outside project: ${request.path}"
 
         var result: String? = null
         ApplicationManager.getApplication().invokeAndWait {
@@ -119,59 +114,79 @@ class EditFileLinesTool(
                 project,
                 "Edit Lines",
                 null,
-                Runnable {
-                    val document = FileDocumentManager.getInstance().getDocument(vf)
-                    if (document == null) {
-                        result = "Error: cannot open document for $path"
-                        return@Runnable
-                    }
-                    if (!document.isWritable) {
-                        result = "Error: $path is read-only"
-                        return@Runnable
-                    }
-
-                    val range = LineRange(document.text)
-                    val error = validate(mode, startLine, endLine, range, path)
-                    if (error != null) {
-                        result = error
-                        return@Runnable
-                    }
-
-                    val from: Int
-                    val to: Int
-                    val newText: String
-                    if (mode == REPLACE) {
-                        from = range.startOffset(startLine)
-                        to = range.startOffset(endLine + 1)
-                        newText = if (to < range.text.length && !content.endsWith("\n")) "$content\n" else content
-                    } else {
-                        from = range.startOffset(startLine)
-                        to = from
-                        newText =
-                            when {
-                                from == range.text.length && !range.endsWithNewline && range.text.isNotEmpty() ->
-                                    if (content.startsWith("\n")) content else "\n$content"
-                                content.endsWith("\n") -> content
-                                else -> "$content\n"
-                            }
-                    }
-
-                    document.replaceString(from, to, newText)
-                    PsiDocumentManager.getInstance(project).commitDocument(document)
-
-                    val added = LineRange(newText).lineCount
-                    result =
-                        if (mode == REPLACE) {
-                            val removed = endLine - startLine + 1
-                            "Replaced lines $startLine-$endLine of $path ($removed line(s) removed, $added added)."
-                        } else {
-                            "Inserted $added line(s) into $path above line $startLine."
-                        }
-                },
+                Runnable { result = applyEdit(vf, request) },
             )
         }
-
         return result ?: "Error: edit did not run"
+    }
+
+    private fun parseRequest(input: JsonObject): EditRequest? {
+        val path = input.get("path")?.asString ?: return null
+        val mode = input.get("mode")?.asString?.takeIf { it == REPLACE || it == INSERT } ?: return null
+        val startLine = input.get("start_line")?.asInt ?: return null
+        val rawContent = input.get("content")?.asString ?: return null
+        if (mode == REPLACE && input.get("end_line") == null) return null
+        val endLine = input.get("end_line")?.asInt ?: startLine
+        return EditRequest(path, mode, startLine, endLine, rawContent.replace("\r\n", "\n").replace('\r', '\n'))
+    }
+
+    private fun parseError(input: JsonObject): String {
+        if (input.get("path")?.asString == null) return "Error: missing 'path'"
+        val mode = input.get("mode")?.asString ?: return "Error: missing 'mode'"
+        if (mode != REPLACE && mode != INSERT) return "Error: mode must be '$REPLACE' or '$INSERT', got '$mode'"
+        if (input.get("start_line")?.asInt == null) return "Error: missing 'start_line'"
+        if (input.get("content")?.asString == null) return "Error: missing 'content'"
+        return "Error: 'end_line' is required when mode is '$REPLACE'"
+    }
+
+    private fun applyEdit(
+        vf: com.intellij.openapi.vfs.VirtualFile,
+        request: EditRequest,
+    ): String {
+        val document =
+            FileDocumentManager.getInstance().getDocument(vf)
+                ?: return "Error: cannot open document for ${request.path}"
+        if (!document.isWritable) return "Error: ${request.path} is read-only"
+
+        val range = LineRange(document.text)
+        validate(request.mode, request.startLine, request.endLine, range, request.path)?.let { return it }
+
+        val (from, to, newText) = computeReplacement(range, request)
+        document.replaceString(from, to, newText)
+        PsiDocumentManager.getInstance(project).commitDocument(document)
+
+        val added = LineRange(newText).lineCount
+        return if (request.mode == REPLACE) {
+            val removed = request.endLine - request.startLine + 1
+            "Replaced lines ${request.startLine}-${request.endLine} of ${request.path} ($removed line(s) removed, $added added)."
+        } else {
+            "Inserted $added line(s) into ${request.path} above line ${request.startLine}."
+        }
+    }
+
+    private fun computeReplacement(
+        range: LineRange,
+        request: EditRequest,
+    ): Triple<Int, Int, String> {
+        val from = range.startOffset(request.startLine)
+        if (request.mode == REPLACE) {
+            val to = range.startOffset(request.endLine + 1)
+            val text =
+                if (to < range.text.length && !request.content.endsWith("\n")) {
+                    "${request.content}\n"
+                } else {
+                    request.content
+                }
+            return Triple(from, to, text)
+        }
+        val text =
+            when {
+                from == range.text.length && !range.endsWithNewline && range.text.isNotEmpty() ->
+                    if (request.content.startsWith("\n")) request.content else "\n${request.content}"
+                request.content.endsWith("\n") -> request.content
+                else -> "${request.content}\n"
+            }
+        return Triple(from, from, text)
     }
 
     private fun validate(

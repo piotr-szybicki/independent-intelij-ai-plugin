@@ -91,57 +91,73 @@ class ReadLibraryClassTool(
 
         val candidate =
             when (resolution) {
-                is LibraryClasses.Resolution.NotFound -> {
-                    val start = input.get("start_line")?.asInt ?: 1
-                    val end = input.get("end_line")?.asInt
-                    if (start < 1) return "Error: start_line must be 1 or greater"
-                    if (end != null && end < start) {
-                        return "Error: end_line ($end) must not be less than start_line ($start)"
-                    }
-                    val error =
-                        if (sourcePath != null) {
-                            "No class named \"$name\" matches the selected source_path \"$sourcePath\"."
-                        } else {
-                            "No class named \"$name\" is visible to this project. Check the spelling, and " +
-                                "note this searches the project's libraries and SDK -- a class from a dependency " +
-                                "that is not on the classpath will not be found."
-                        }
-                    return classNotFoundWithSuggestions(error, name) { simpleName ->
-                        LibrarySuggestions.suggestions(project, simpleName)
-                    }
-                }
-
-                is LibraryClasses.Resolution.Ambiguous ->
-                    return "\"$name\" is ambiguous - ${resolution.candidates.size} classes match:\n" +
-                        resolution.candidates.joinToString("\n") { "  ${it.qualifiedName} - ${it.virtualFile.path}" } +
-                        "\n\nAsk the user to choose a result using the ask tool, then call read_library_class " +
-                        "again with the chosen exact path as source_path."
-
+                is LibraryClasses.Resolution.NotFound -> return formatNotFound(input, name, sourcePath)
+                is LibraryClasses.Resolution.Ambiguous -> return formatAmbiguous(name, resolution.candidates)
                 is LibraryClasses.Resolution.Found -> resolution.candidate
             }
 
-        val text =
-            try {
-                ReadAction.computeBlocking<String, RuntimeException> {
-                    FileDocumentManager.getInstance().getDocument(candidate.virtualFile)?.text
-                        ?: candidate.file.text.orEmpty()
-                }
-            } catch (e: Exception) {
-                return "Error: could not read ${candidate.qualifiedName}: " +
-                    (e.message ?: e::class.java.simpleName) +
-                    ". A compiled class needs the Java Bytecode Decompiler plugin to be readable; if it " +
-                    "is disabled, only the signature is available through get_symbol_info."
-            }
-
+        val text = readCandidateText(candidate) ?: return readFailureMessage(candidate)
         val range = LineRange(text)
         if (range.lineCount == 0) return "${candidate.qualifiedName} has no readable source."
+        return formatLineRange(input, candidate, range)
+    }
 
+    private fun formatNotFound(
+        input: JsonObject,
+        name: String,
+        sourcePath: String?,
+    ): String {
+        val start = input.get("start_line")?.asInt ?: 1
+        val end = input.get("end_line")?.asInt
+        if (start < 1) return "Error: start_line must be 1 or greater"
+        if (end != null && end < start) {
+            return "Error: end_line ($end) must not be less than start_line ($start)"
+        }
+        val error =
+            if (sourcePath != null) {
+                "No class named \"$name\" matches the selected source_path \"$sourcePath\"."
+            } else {
+                "No class named \"$name\" is visible to this project. Check the spelling, and " +
+                    "note this searches the project's libraries and SDK -- a class from a dependency " +
+                    "that is not on the classpath will not be found."
+            }
+        return classNotFoundWithSuggestions(error, name) { simpleName ->
+            LibrarySuggestions.suggestions(project, simpleName)
+        }
+    }
+
+    private fun formatAmbiguous(
+        name: String,
+        candidates: List<LibraryClasses.Candidate>,
+    ): String =
+        "\"$name\" is ambiguous - ${candidates.size} classes match:\n" +
+            candidates.joinToString("\n") { "  ${it.qualifiedName} - ${it.virtualFile.path}" } +
+            "\n\nAsk the user to choose a result using the ask tool, then call read_library_class " +
+            "again with the chosen exact path as source_path."
+
+    private fun readCandidateText(candidate: LibraryClasses.Candidate): String? =
+        runCatching {
+            ReadAction.computeBlocking<String, RuntimeException> {
+                FileDocumentManager.getInstance().getDocument(candidate.virtualFile)?.text
+                    ?: candidate.file.text.orEmpty()
+            }
+        }.getOrNull()
+
+    private fun readFailureMessage(candidate: LibraryClasses.Candidate): String =
+        "Error: could not read ${candidate.qualifiedName}. A compiled class needs the Java Bytecode " +
+            "Decompiler plugin to be readable; if it is disabled, only the signature is available " +
+            "through get_symbol_info."
+
+    private fun formatLineRange(
+        input: JsonObject,
+        candidate: LibraryClasses.Candidate,
+        range: LineRange,
+    ): String {
         val start = input.get("start_line")?.asInt ?: 1
         val end = input.get("end_line")?.asInt ?: range.lineCount
         if (start < 1) return "Error: start_line must be 1 or greater"
         if (start > range.lineCount) {
-            return "Error: start_line $start is past the end of ${candidate.qualifiedName} " +
-                "(${range.lineCount} lines)"
+            return "Error: start_line $start is past the end of ${candidate.qualifiedName} (${range.lineCount} lines)"
         }
         if (end < start) return "Error: end_line ($end) must not be less than start_line ($start)"
 
