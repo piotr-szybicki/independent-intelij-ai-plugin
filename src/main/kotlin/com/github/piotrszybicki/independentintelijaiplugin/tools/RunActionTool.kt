@@ -139,33 +139,8 @@ class RunActionTool(
         action: AnAction,
         outcome: CompletableFuture<String>,
     ) {
-        val editor =
-            FileEditorManager.getInstance(project).selectedTextEditor?.takeIf {
-                FileDocumentManager.getInstance().getFile(it.document)?.let { file ->
-                    ChatWorkingDirectory.contains(project, file.path)
-                } == true
-            }
-        val editorFile =
-            editor?.let { FileDocumentManager.getInstance().getFile(it.document) }
-                ?: PsiTargets.resolveProjectFile(project, ".")
-
-        val context =
-            SimpleDataContext
-                .builder()
-                .add(CommonDataKeys.PROJECT, project)
-                .add(CommonDataKeys.EDITOR, editor)
-                .add(CommonDataKeys.VIRTUAL_FILE, editorFile)
-                .build()
-
-        val event =
-            AnActionEvent.createEvent(
-                action,
-                context,
-                action.templatePresentation.clone(),
-                ActionPlaces.UNKNOWN,
-                ActionUiKind.NONE,
-                null,
-            )
+        val context = buildDataContext()
+        val event = createActionEvent(action, context)
 
         ActionUtil.updateAction(action, event)
         if (!event.presentation.isEnabled) {
@@ -180,22 +155,8 @@ class RunActionTool(
             rebuild(outcome)
             return
         }
-
         if (actionId == "InspectCode") {
-            val inspection = TrackedInspectionAction(outcome)
-            val inspectionEvent =
-                AnActionEvent.createEvent(
-                    inspection,
-                    context,
-                    action.templatePresentation.clone(),
-                    ActionPlaces.UNKNOWN,
-                    ActionUiKind.NONE,
-                    null,
-                )
-            ActionUtil.performAction(inspection, inspectionEvent)
-            if (!inspection.started && !outcome.isDone) {
-                outcome.complete("Code inspection did not start.")
-            }
+            inspectCode(context, outcome)
             return
         }
 
@@ -204,6 +165,51 @@ class RunActionTool(
             "Invoked \"${event.presentation.text ?: actionId}\" ($actionId); " +
                 "any background work may still be running.",
         )
+    }
+
+    private fun buildDataContext() =
+        FileEditorManager
+            .getInstance(project)
+            .selectedTextEditor
+            ?.takeIf {
+                FileDocumentManager.getInstance().getFile(it.document)?.let { file ->
+                    ChatWorkingDirectory.contains(project, file.path)
+                } == true
+            }.let { editor ->
+                val editorFile =
+                    editor?.let { FileDocumentManager.getInstance().getFile(it.document) }
+                        ?: PsiTargets.resolveProjectFile(project, ".")
+                SimpleDataContext
+                    .builder()
+                    .add(CommonDataKeys.PROJECT, project)
+                    .add(CommonDataKeys.EDITOR, editor)
+                    .add(CommonDataKeys.VIRTUAL_FILE, editorFile)
+                    .build()
+            }
+
+    private fun createActionEvent(
+        action: AnAction,
+        context: com.intellij.openapi.actionSystem.DataContext,
+    ): AnActionEvent =
+        AnActionEvent.createEvent(
+            action,
+            context,
+            action.templatePresentation.clone(),
+            ActionPlaces.UNKNOWN,
+            ActionUiKind.NONE,
+            null,
+        )
+
+    private fun inspectCode(
+        context: com.intellij.openapi.actionSystem.DataContext,
+        outcome: CompletableFuture<String>,
+    ) {
+        val inspection = TrackedInspectionAction(outcome)
+        val inspectionEvent = createActionEvent(inspection, context)
+        ActionUtil.performAction(inspection, inspectionEvent)
+        if (!inspection.started && !outcome.isDone) {
+            outcome.complete("Code inspection did not start.")
+        }
     }
 
     private fun rebuild(outcome: CompletableFuture<String>) {

@@ -103,57 +103,74 @@ class DebuggerActionTool(
         val action =
             Action.of(actionId)
                 ?: return "Error: unknown action \"$actionId\". Use one of: ${Action.entries.joinToString { it.id }}"
-
-        val waitSeconds =
-            (input.get("wait_seconds")?.asInt ?: DEFAULT_WAIT_SECONDS)
-                .coerceIn(1, MAX_WAIT_SECONDS)
-
-        val session =
-            XDebuggerManager.getInstance(project).currentSession?.takeUnless { it.isStopped }
-                ?: return "Error: no debug session is running. Start one with start_debug_configuration, " +
-                    "attaching to a process you started with run_shell_command under -agentlib:jdwp " +
-                    "when nothing suitable is saved."
-
-        if (action.needsPause && !session.isPaused) {
-            return "Error: the debugger is running, not stopped, so \"$actionId\" does not apply. " +
-                "Wait for it with await_breakpoint, or use \"pause\" to suspend it where it is."
-        }
-        if (action == Action.PAUSE && session.isPaused) {
-            return "The debugger is already paused.\n\n" + pause.describe(session)
-        }
+        val waitSeconds = (input.get("wait_seconds")?.asInt ?: DEFAULT_WAIT_SECONDS).coerceIn(1, MAX_WAIT_SECONDS)
+        val session = activeSession() ?: return noSessionError
+        checkPrecondition(action, actionId, session)?.let { return it }
 
         val runTo =
             if (action == Action.RUN_TO_LINE) {
-                val path = input.get("path")?.asString ?: return "Error: run_to_line needs 'path'"
-                val line = input.get("line")?.asInt ?: return "Error: run_to_line needs 'line'"
-                if (line < 1) return "Error: line must be 1 or greater"
-                val file =
-                    PsiTargets.resolveProjectFile(project, path)
-                        ?: return "Error: file not found in the project: $path"
-                val position =
-                    XDebuggerUtil.getInstance().createPosition(file, line - 1)
-                        ?: return "Error: $path:$line is not a position the debugger can run to"
-                RunTarget(path, line, position)
+                resolveRunTarget(input) ?: return runTargetError(input)
             } else {
                 null
             }
 
-        if (!action.expectsStop) {
-            var failure: Exception? = null
-            ApplicationManager.getApplication().invokeAndWait {
-                runCatching { session.stop() }.onFailure { failure = it as? Exception }
-            }
-            failure?.let { return "Error: could not stop the session: ${it.message}" }
-            return "Stopped debug session \"${session.sessionName}\"."
-        }
+        if (!action.expectsStop) return stopSession(session)
 
         val landed =
             pause.awaitPause(waitSeconds * 1000L, acceptAlreadyPaused = false) {
                 ApplicationManager.getApplication().invokeAndWait { perform(session, action, runTo) }
             }
-
         return report(action, actionId, runTo, session, landed, waitSeconds)
     }
+
+    private fun activeSession(): XDebugSession? =
+        XDebuggerManager.getInstance(project).currentSession?.takeUnless { it.isStopped }
+
+    private fun checkPrecondition(
+        action: Action,
+        actionId: String,
+        session: XDebugSession,
+    ): String? =
+        when {
+            action.needsPause && !session.isPaused ->
+                "Error: the debugger is running, not stopped, so \"$actionId\" does not apply. " +
+                    "Wait for it with await_breakpoint, or use \"pause\" to suspend it where it is."
+            action == Action.PAUSE && session.isPaused ->
+                "The debugger is already paused.\n\n" + pause.describe(session)
+            else -> null
+        }
+
+    private fun resolveRunTarget(input: JsonObject): RunTarget? {
+        val path = input.get("path")?.asString ?: return null
+        val line = input.get("line")?.asInt?.takeIf { it >= 1 } ?: return null
+        val file = PsiTargets.resolveProjectFile(project, path) ?: return null
+        val position = XDebuggerUtil.getInstance().createPosition(file, line - 1) ?: return null
+        return RunTarget(path, line, position)
+    }
+
+    private fun runTargetError(input: JsonObject): String {
+        val path = input.get("path")?.asString ?: return "Error: run_to_line needs 'path'"
+        val line = input.get("line")?.asInt ?: return "Error: run_to_line needs 'line'"
+        if (line < 1) return "Error: line must be 1 or greater"
+        if (PsiTargets.resolveProjectFile(project, path) == null) {
+            return "Error: file not found in the project: $path"
+        }
+        return "Error: $path:$line is not a position the debugger can run to"
+    }
+
+    private fun stopSession(session: XDebugSession): String {
+        var failure: Exception? = null
+        ApplicationManager.getApplication().invokeAndWait {
+            runCatching { session.stop() }.onFailure { failure = it as? Exception }
+        }
+        failure?.let { return "Error: could not stop the session: ${it.message}" }
+        return "Stopped debug session \"${session.sessionName}\"."
+    }
+
+    private val noSessionError =
+        "Error: no debug session is running. Start one with start_debug_configuration, " +
+            "attaching to a process you started with run_shell_command under -agentlib:jdwp " +
+            "when nothing suitable is saved."
 
     private class RunTarget(
         val path: String,

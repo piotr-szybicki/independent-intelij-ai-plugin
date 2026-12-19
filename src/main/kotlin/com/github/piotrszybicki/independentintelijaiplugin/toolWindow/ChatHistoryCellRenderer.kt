@@ -13,7 +13,6 @@ import java.awt.FlowLayout
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.RenderingHints
-import javax.swing.BorderFactory
 import javax.swing.JList
 import javax.swing.JPanel
 import javax.swing.ListCellRenderer
@@ -167,11 +166,39 @@ internal class ChatHistoryCellRenderer(
         val isSummarizing = chat.id in summarizingIds()
         val hasSeparator = chat.id in separatorBefore()
 
+        applyRowLayout(value, isSub, hasSeparator, isSelected, list)
+        applyCardStyle(isCurrent, isSub, isSelected, list)
+        configureBadge(chat.agentName, isSub, isSelected, list)
+        configureActiveBadge(isCurrent, isSelected, list)
+
+        titleLabel.text = chat.title
+        titleLabel.font = if (isSub) JBFont.regular() else JBFont.regular().asBold()
+        titleLabel.foreground = if (isSelected) list.selectionForeground else ChatColors.foreground
+
+        metaLabel.text = buildMetaText(value, isSummarizing)
+        metaLabel.font = JBFont.small()
+        metaLabel.foreground =
+            if (isSelected) {
+                ChatColors.mix(list.selectionBackground, list.selectionForeground, 0.78)
+            } else {
+                ChatColors.muted
+            }
+
+        rowContainer.toolTipText = buildTooltip(value)
+        return rowContainer
+    }
+
+    private fun applyRowLayout(
+        value: ChatHistoryEntry,
+        isSub: Boolean,
+        hasSeparator: Boolean,
+        isSelected: Boolean,
+        list: JList<out ChatHistoryEntry>,
+    ) {
         rowContainer.entry = value
         rowContainer.hasTopSeparator = hasSeparator
         rowContainer.isRowSelected = isSelected
         rowContainer.background = if (isSelected) list.selectionBackground else ChatColors.background
-
         val topPad =
             when {
                 hasSeparator -> JBUI.scale(10)
@@ -181,53 +208,50 @@ internal class ChatHistoryCellRenderer(
         val bottomPad = if (isSub) JBUI.scale(3) else JBUI.scale(4)
         val leftPad = JBUI.scale(BASE_LEFT_PADDING) + value.depth * JBUI.scale(TREE_INDENT_STEP)
         rowContainer.border = JBUI.Borders.empty(topPad, leftPad, bottomPad, JBUI.scale(8))
+    }
 
+    private fun applyCardStyle(
+        isCurrent: Boolean,
+        isSub: Boolean,
+        isSelected: Boolean,
+        list: JList<out ChatHistoryEntry>,
+    ) {
         val cardLeftPad = if (isCurrent) JBUI.scale(11) else JBUI.scale(9)
         val cardVertPad = if (isSub) JBUI.scale(5) else JBUI.scale(7)
         cardPanel.border = JBUI.Borders.empty(cardVertPad, cardLeftPad, cardVertPad, JBUI.scale(9))
-        cardPanel.fillColor =
-            when {
-                isSelected -> null
-                isCurrent -> ChatColors.mix(ChatColors.background, ChatColors.accent, 0.09)
-                isSub -> ChatColors.card
-                else -> null
-            }
-        cardPanel.strokeColor =
-            when {
-                isSelected -> null
-                isCurrent -> ChatColors.mix(ChatColors.cardBorder, ChatColors.accent, 0.45)
-                isSub -> ChatColors.cardBorder
-                else -> null
-            }
+        cardPanel.fillColor = cardFillColor(isCurrent, isSub, isSelected)
+        cardPanel.strokeColor = cardStrokeColor(isCurrent, isSub, isSelected)
         cardPanel.accentStripeColor =
             when {
                 isCurrent && !isSelected -> ChatColors.accent
                 isCurrent && isSelected -> list.selectionForeground
                 else -> null
             }
-
-        val primaryFg = if (isSelected) list.selectionForeground else ChatColors.foreground
-        val mutedFg =
-            if (isSelected) {
-                ChatColors.mix(list.selectionBackground, list.selectionForeground, 0.78)
-            } else {
-                ChatColors.muted
-            }
-
-        configureBadge(chat.agentName, isSub, isSelected, list)
-        configureActiveBadge(isCurrent, isSelected, list)
-
-        titleLabel.text = chat.title
-        titleLabel.font = if (isSub) JBFont.regular() else JBFont.regular().asBold()
-        titleLabel.foreground = primaryFg
-
-        metaLabel.text = buildMetaText(value, isSummarizing)
-        metaLabel.font = JBFont.small()
-        metaLabel.foreground = mutedFg
-
-        rowContainer.toolTipText = buildTooltip(value)
-        return rowContainer
     }
+
+    private fun cardFillColor(
+        isCurrent: Boolean,
+        isSub: Boolean,
+        isSelected: Boolean,
+    ): Color? =
+        when {
+            isSelected -> null
+            isCurrent -> ChatColors.mix(ChatColors.background, ChatColors.accent, 0.09)
+            isSub -> ChatColors.card
+            else -> null
+        }
+
+    private fun cardStrokeColor(
+        isCurrent: Boolean,
+        isSub: Boolean,
+        isSelected: Boolean,
+    ): Color? =
+        when {
+            isSelected -> null
+            isCurrent -> ChatColors.mix(ChatColors.cardBorder, ChatColors.accent, 0.45)
+            isSub -> ChatColors.cardBorder
+            else -> null
+        }
 
     private fun configureBadge(
         agentName: String?,
@@ -323,44 +347,6 @@ internal class ChatHistoryCellRenderer(
                 else -> "Conversation"
             }
         return "$kind — ${entry.chat.title}"
-    }
-
-    private class PillLabel : JBLabel() {
-        var pillFill: Color? = null
-        var pillBorder: Color? = null
-
-        init {
-            isOpaque = false
-            font = JBFont.small().asBold()
-            border =
-                BorderFactory.createCompoundBorder(
-                    JBUI.Borders.emptyRight(4),
-                    JBUI.Borders.empty(1, 6),
-                )
-        }
-
-        override fun paintComponent(g: Graphics) {
-            val g2 = g.create() as Graphics2D
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                val rightGap = JBUI.scale(4)
-                val w = (width - rightGap).coerceAtLeast(0)
-                val h = height
-                val arc = JBUI.scale(8)
-                pillFill?.let { color ->
-                    g2.color = color
-                    g2.fillRoundRect(0, 0, w, h, arc, arc)
-                }
-                pillBorder?.let { color ->
-                    g2.color = color
-                    g2.stroke = BasicStroke(1f)
-                    g2.drawRoundRect(0, 0, (w - 1).coerceAtLeast(0), (h - 1).coerceAtLeast(0), arc, arc)
-                }
-            } finally {
-                g2.dispose()
-            }
-            super.paintComponent(g)
-        }
     }
 
     companion object {

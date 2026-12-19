@@ -1,8 +1,6 @@
 package com.github.piotrszybicki.independentintelijaiplugin.aicodingagent
 
-class ContextMeter :
-    ContextTracking,
-    ContextStateStore {
+class ContextMeter {
     companion object {
         const val DEFAULT_TOKENS_PER_CHAR: Double = 1.0 / 4
 
@@ -19,7 +17,7 @@ class ContextMeter :
 
     val anchor: Int get() = anchorTokens
 
-    override fun observe(
+    fun observe(
         promptTokens: Int,
         outputTokens: Int,
         promptChars: Int,
@@ -36,7 +34,7 @@ class ContextMeter :
         tokensPerChar = ratio
     }
 
-    override fun estimate(
+    fun estimate(
         history: List<ChatMessage>,
         overheadChars: Int,
     ): Int {
@@ -47,12 +45,12 @@ class ContextMeter :
         return anchorTokens + tokens(since)
     }
 
-    override fun invalidateAnchor() {
+    fun invalidateAnchor() {
         anchorTokens = 0
         anchorMessages = 0
     }
 
-    override fun reset() {
+    fun reset() {
         invalidateAnchor()
         tokensPerChar = DEFAULT_TOKENS_PER_CHAR
     }
@@ -63,9 +61,9 @@ class ContextMeter :
         val tokensPerChar: Double = DEFAULT_TOKENS_PER_CHAR,
     )
 
-    override fun snapshot(): State = State(anchorTokens, anchorMessages, tokensPerChar)
+    fun snapshot(): State = State(anchorTokens, anchorMessages, tokensPerChar)
 
-    override fun restore(state: State?) {
+    fun restore(state: State?) {
         if (state == null) {
             reset()
             return

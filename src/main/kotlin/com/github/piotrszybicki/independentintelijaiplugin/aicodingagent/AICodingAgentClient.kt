@@ -3,7 +3,6 @@ package com.github.piotrszybicki.independentintelijaiplugin.aicodingagent
 import com.github.piotrszybicki.independentintelijaiplugin.logging.ModelExchangeLog
 import com.github.piotrszybicki.independentintelijaiplugin.logging.ModelTrafficLog
 import com.github.piotrszybicki.independentintelijaiplugin.logging.ModelUsageDatabase
-import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.net.URI
@@ -33,6 +32,9 @@ object AICodingAgentClient {
     ): AICodingAgentTurn =
         sendMessageAttempt(endpoint, model, maxTokens, messages, tools, system, reasoning, conversationId, 0)
 
+    internal fun withOrphanedToolUsesAnswered(messages: List<ChatMessage>): List<ChatMessage> =
+        AnthropicHistoryPrep.withOrphanedToolUsesAnswered(messages)
+
     @Suppress("LongParameterList")
     private fun sendMessageAttempt(
         endpoint: AICodingAgentEndpoint,
@@ -48,17 +50,98 @@ object AICodingAgentClient {
         endpoint.validate()?.let { throw AICodingAgentApiException("Cannot send the request: $it") }
 
         val repaired = withOrphanedToolUsesAnswered(messages)
-
         val requestBody =
             OpenAiProtocol
-                .responsesRequest(
+                .responsesRequest(model, maxTokens, system, repaired, tools, cacheKey = conversationId)
+                .toString()
+        val requestId = logRequest(endpoint, model, conversationId, requestBody)
+
+        val startedAt = System.currentTimeMillis()
+        val response = executeHttp(endpoint, requestBody, conversationId, requestId, startedAt)
+        val elapsed = System.currentTimeMillis() - startedAt
+        val root = parseJsonObject(response.body())
+
+        logResponse(conversationId, requestId, root, response, elapsed)
+
+        if (response.statusCode() !in 200..299) {
+            val error = errorMessage(root) ?: "HTTP ${response.statusCode()}: ${response.body()}"
+            ModelUsageDatabase.recordFailure(conversationId, requestId, elapsed, error)
+            val retryDelay =
+                if (response.statusCode() == 429) {
+                    rateLimitRetryDelay(response.headers().firstValue("Retry-After").orElse(null), retryCount)
+                } else {
+                    null
+                }
+            if (retryDelay != null) {
+                LOG.info("Rate limited; retrying in ${retryDelay}ms (retry ${retryCount + 1})")
+                Thread.sleep(retryDelay)
+                return sendMessageAttempt(
+                    endpoint,
                     model,
                     maxTokens,
-                    system,
-                    repaired,
+                    messages,
                     tools,
-                    cacheKey = conversationId,
-                ).toString()
+                    system,
+                    reasoning,
+                    conversationId,
+                    retryCount + 1,
+                )
+            }
+            throw AICodingAgentApiException(error)
+        }
+        if (root == null) throw AICodingAgentApiException("Empty or unrecognised response from ${endpoint.url}")
+
+        val turn = OpenAiProtocol.parseResponses(root)
+        logUsage(conversationId, requestId, model, turn.usage)
+        return turn.copy(requestId = requestId)
+    }
+
+    private fun executeHttp(
+        endpoint: AICodingAgentEndpoint,
+        requestBody: String,
+        conversationId: String,
+        requestId: String,
+        startedAt: Long,
+    ): HttpResponse<String> {
+        val request =
+            HttpRequest
+                .newBuilder()
+                .uri(URI.create(endpoint.url))
+                .timeout(Duration.ofSeconds(endpoint.requestTimeoutSeconds.toLong()))
+                .apply { endpoint.headers().forEach { (name, value) -> header(name, value) } }
+                .POST(HttpRequest.BodyPublishers.ofString(requestBody))
+                .build()
+        return try {
+            httpClient.send(request, HttpResponse.BodyHandlers.ofString())
+        } catch (e: InterruptedException) {
+            recordTransportFailure(conversationId, requestId, startedAt, "API request interrupted", e)
+            Thread.currentThread().interrupt()
+            throw e
+        } catch (e: Exception) {
+            recordTransportFailure(conversationId, requestId, startedAt, "API request failed", e)
+            throw AICodingAgentApiException("Could not reach ${endpoint.url}: ${e.message}")
+        }
+    }
+
+    private fun recordTransportFailure(
+        conversationId: String,
+        requestId: String,
+        startedAt: Long,
+        label: String,
+        error: Throwable,
+    ) {
+        LOG.info("$label: ${error.message}")
+        val elapsed = System.currentTimeMillis() - startedAt
+        ModelExchangeLog.recordFailure(conversationId, requestId, error.toString())
+        ModelUsageDatabase.recordFailure(conversationId, requestId, elapsed, error.toString())
+    }
+
+    private fun logRequest(
+        endpoint: AICodingAgentEndpoint,
+        model: String,
+        conversationId: String,
+        requestBody: String,
+    ): String {
         LOG.info("${endpoint.protocol.name} request -> ${endpoint.url}: $requestBody")
         val requestId = ModelExchangeLog.newRequestId()
         ModelExchangeLog.recordRequest(conversationId, requestId, requestBody)
@@ -70,83 +153,36 @@ object AICodingAgentClient {
             model,
             requestBody,
         )
+        return requestId
+    }
 
-        val request =
-            HttpRequest
-                .newBuilder()
-                .uri(URI.create(endpoint.url))
-                .timeout(Duration.ofSeconds(endpoint.requestTimeoutSeconds.toLong()))
-                .apply { endpoint.headers().forEach { (name, value) -> header(name, value) } }
-                .POST(HttpRequest.BodyPublishers.ofString(requestBody))
-                .build()
-
-        val startedAt = System.currentTimeMillis()
-        val response =
-            try {
-                httpClient.send(request, HttpResponse.BodyHandlers.ofString())
-            } catch (e: InterruptedException) {
-                LOG.info("API request interrupted: ${e.message}")
-                val elapsed = System.currentTimeMillis() - startedAt
-                ModelExchangeLog.recordFailure(conversationId, requestId, e.toString())
-                ModelUsageDatabase.recordFailure(conversationId, requestId, elapsed, e.toString())
-                Thread.currentThread().interrupt()
-                throw e
-            } catch (e: Exception) {
-                LOG.info("API request failed: ${e.message}")
-                val elapsed = System.currentTimeMillis() - startedAt
-                ModelExchangeLog.recordFailure(conversationId, requestId, e.toString())
-                ModelUsageDatabase.recordFailure(conversationId, requestId, elapsed, e.toString())
-                throw AICodingAgentApiException("Could not reach ${endpoint.url}: ${e.message}")
-            }
-        LOG.info("${endpoint.protocol.name} response <- ${response.statusCode()}: ${response.body()}")
-
-        val root =
-            runCatching { JsonParser.parseString(response.body()) }
-                .getOrNull()
-                ?.takeIf { it.isJsonObject }
-                ?.asJsonObject
-
-        val responseId = providerResponseId(root)
+    private fun logResponse(
+        conversationId: String,
+        requestId: String,
+        root: JsonObject?,
+        response: HttpResponse<String>,
+        elapsed: Long,
+    ) {
+        LOG.info("response <- ${response.statusCode()}: ${response.body()}")
         ModelExchangeLog.recordResponse(conversationId, requestId, response.body())
-        val elapsed = System.currentTimeMillis() - startedAt
         ModelUsageDatabase.recordResponse(
             conversationId,
             requestId,
-            responseId,
+            providerResponseId(root),
             response.statusCode(),
             elapsed,
             response.body(),
             response.headers().map(),
         )
+    }
 
-        if (response.statusCode() !in 200..299) {
-            val error = errorMessage(root) ?: "HTTP ${response.statusCode()}: ${response.body()}"
-            ModelUsageDatabase.recordFailure(conversationId, requestId, elapsed, error)
-            if (response.statusCode() == 429) {
-                val delay = rateLimitRetryDelay(response.headers().firstValue("Retry-After").orElse(null), retryCount)
-                if (delay != null) {
-                    LOG.info("Rate limited; retrying in ${delay}ms (retry ${retryCount + 1})")
-                    Thread.sleep(delay)
-                    return sendMessageAttempt(
-                        endpoint,
-                        model,
-                        maxTokens,
-                        messages,
-                        tools,
-                        system,
-                        reasoning,
-                        conversationId,
-                        retryCount + 1,
-                    )
-                }
-            }
-            throw AICodingAgentApiException(error)
-        }
-        if (root == null) throw AICodingAgentApiException("Empty or unrecognised response from ${endpoint.url}")
-
-        val turn = OpenAiProtocol.parseResponses(root)
-
-        turn.usage?.let {
+    private fun logUsage(
+        conversationId: String,
+        requestId: String,
+        model: String,
+        usage: AICodingAgentUsage?,
+    ) {
+        usage?.let {
             LOG.info(
                 "usage: input=${it.input_tokens} output=${it.output_tokens} " +
                     "cache_write=${it.cache_creation_input_tokens} cache_read=${it.cache_read_input_tokens}",
@@ -161,8 +197,13 @@ object AICodingAgentClient {
                 it.output_tokens,
             )
         }
-        return turn.copy(requestId = requestId)
     }
+
+    private fun parseJsonObject(body: String): JsonObject? =
+        runCatching { JsonParser.parseString(body) }
+            .getOrNull()
+            ?.takeIf { it.isJsonObject }
+            ?.asJsonObject
 
     private fun providerResponseId(root: JsonObject?): String =
         root
@@ -180,76 +221,5 @@ object AICodingAgentClient {
             ?.takeIf { it.isJsonPrimitive }
             ?.asString
             ?.takeIf { it.isNotBlank() }
-    }
-
-    private const val ORPHANED_RESULT =
-        "This tool call was interrupted and never ran. Nothing it would have done has happened. " +
-            "Call it again if you still need it."
-
-    internal fun withOrphanedToolUsesAnswered(messages: List<ChatMessage>): List<ChatMessage> {
-        val repaired = mutableListOf<ChatMessage>()
-        var i = 0
-        while (i < messages.size) {
-            val message = messages[i]
-            repaired.add(message)
-
-            val pending = toolUseIds(message)
-            val next = messages.getOrNull(i + 1)
-            val answered = if (next != null && next.role == "user") toolResultIds(next) else emptySet()
-            val missing = pending - answered
-            if (missing.isEmpty()) {
-                i++
-                continue
-            }
-
-            LOG.info("Answering ${missing.size} unanswered tool_use block(s) in message $i: $missing")
-            val content = JsonArray()
-            missing.forEach { id ->
-                content.add(
-                    JsonObject().apply {
-                        addProperty("type", "tool_result")
-                        addProperty("tool_use_id", id)
-                        addProperty("content", ORPHANED_RESULT)
-                    },
-                )
-            }
-
-            if (next != null && next.role == "user") {
-                next.content.forEach { content.add(it) }
-                repaired.add(ChatMessage("user", content))
-                i += 2
-            } else {
-                repaired.add(ChatMessage("user", content))
-                i++
-            }
-        }
-        return repaired
-    }
-
-    private fun toolUseIds(message: ChatMessage): Set<String> {
-        if (message.role != "assistant") return emptySet()
-        val ids = linkedSetOf<String>()
-        for (block in message.content) {
-            if (!block.isJsonObject) continue
-            val obj = block.asJsonObject
-            if (obj.get("type")?.asString != "tool_use") continue
-            obj
-                .get("id")
-                ?.asString
-                ?.takeIf { it.isNotEmpty() }
-                ?.let { ids.add(it) }
-        }
-        return ids
-    }
-
-    private fun toolResultIds(message: ChatMessage): Set<String> {
-        val ids = mutableSetOf<String>()
-        for (block in message.content) {
-            if (!block.isJsonObject) continue
-            val obj = block.asJsonObject
-            if (obj.get("type")?.asString != "tool_result") continue
-            obj.get("tool_use_id")?.asString?.let { ids.add(it) }
-        }
-        return ids
     }
 }

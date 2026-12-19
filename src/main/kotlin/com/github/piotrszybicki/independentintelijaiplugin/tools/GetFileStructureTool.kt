@@ -79,33 +79,11 @@ open class GetFileStructureTool(
         }
 
     override fun execute(input: JsonObject): String {
-        val path =
-            input
-                .get("path")
-                ?.asString
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-        val className =
-            input
-                .get("class_name")
-                ?.asString
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-        val sourcePath =
-            input
-                .get("source_path")
-                ?.asString
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
+        val path = trimmedArg(input, "path")
+        val className = trimmedArg(input, "class_name")
+        val sourcePath = trimmedArg(input, "source_path")
 
-        if (classMode && (className == null || path != null)) return "Error: give only 'class_name'"
-        if (!classMode && (path == null || className != null)) return "Error: give only 'path'"
-        if (path != null && className != null) {
-            return "Error: give either 'path' or 'class_name', not both"
-        }
-
-        val maxDepth = DEFAULT_MAX_DEPTH
-        val maxItems = DEFAULT_MAX_ITEMS
+        validateArgs(path, className)?.let { return it }
 
         val source = if (path != null) fromPath(path) else fromClassName(requireNotNull(className), sourcePath)
         val target =
@@ -116,43 +94,59 @@ open class GetFileStructureTool(
 
         val outline =
             try {
-                compute(target.file, maxDepth, maxItems)
-            } catch (e: ProcessCanceledException) {
+                compute(target.file, DEFAULT_MAX_DEPTH, DEFAULT_MAX_ITEMS)
+            } catch (_: ProcessCanceledException) {
                 return "Error: outlining ${target.label} was cancelled before it finished."
             } catch (e: Exception) {
                 return "Error: could not outline ${target.label}: ${describe(e)}"
             } ?: return "Error: could not read ${target.label}."
 
-        if (!outline.supported) {
-            return "No structure available for ${target.label} -- the IDE has no outline for this " +
-                "file type. Use ${if (path != null) "read_project_file" else "read_library_class"} instead."
+        return when {
+            !outline.supported ->
+                "No structure available for ${target.label} -- the IDE has no outline for this " +
+                    "file type. Use ${if (path != null) "read_project_file" else "read_library_class"} instead."
+            outline.entries.isEmpty() ->
+                "${target.label} has no declarations to outline (${outline.lineCount} lines)."
+            else -> formatOutline(target.label, outline)
         }
-        if (outline.entries.isEmpty()) {
-            return "${target.label} has no declarations to outline (${outline.lineCount} lines)."
+    }
+
+    private fun trimmedArg(
+        input: JsonObject,
+        name: String,
+    ): String? =
+        input
+            .get(name)
+            ?.asString
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+
+    private fun validateArgs(
+        path: String?,
+        className: String?,
+    ): String? =
+        when {
+            classMode && (className == null || path != null) -> "Error: give only 'class_name'"
+            !classMode && (path == null || className != null) -> "Error: give only 'path'"
+            path != null && className != null -> "Error: give either 'path' or 'class_name', not both"
+            else -> null
         }
 
+    private fun formatOutline(
+        label: String,
+        outline: Outline,
+    ): String {
         val width = outline.lineCount.toString().length
         val columnWidth = width * 2 + 1
         val blankRange = " ".repeat(columnWidth)
 
         return buildString {
-            append(target.label).append(" — ").append(outline.lineCount).append(" lines, ")
+            append(label).append(" — ").append(outline.lineCount).append(" lines, ")
             append(outline.entries.size).append(" declaration(s)")
-            if (outline.truncated) append(" (truncated at $maxItems)")
+            if (outline.truncated) append(" (truncated at $DEFAULT_MAX_ITEMS)")
             append(":\n")
             for (entry in outline.entries) {
-                val lineText =
-                    when {
-                        entry.startLine != null && entry.endLine != null -> {
-                            val start = "%${width}d".format(Locale.ROOT, entry.startLine)
-                            val end = "%${width}d".format(Locale.ROOT, entry.endLine)
-                            if (entry.startLine == entry.endLine) start else "$start-$end"
-                        }
-                        entry.startLine != null -> "%${width}d".format(Locale.ROOT, entry.startLine)
-                        entry.endLine != null -> "%${width}d".format(Locale.ROOT, entry.endLine)
-                        else -> null
-                    }
-                append(lineText?.padStart(columnWidth) ?: blankRange)
+                append(formatEntryRange(entry, width)?.padStart(columnWidth) ?: blankRange)
                 append("  ")
                 append("  ".repeat(entry.depth))
                 append(entry.label)
@@ -160,6 +154,21 @@ open class GetFileStructureTool(
             }
         }
     }
+
+    private fun formatEntryRange(
+        entry: Entry,
+        width: Int,
+    ): String? =
+        when {
+            entry.startLine != null && entry.endLine != null -> {
+                val start = "%${width}d".format(Locale.ROOT, entry.startLine)
+                val end = "%${width}d".format(Locale.ROOT, entry.endLine)
+                if (entry.startLine == entry.endLine) start else "$start-$end"
+            }
+            entry.startLine != null -> "%${width}d".format(Locale.ROOT, entry.startLine)
+            entry.endLine != null -> "%${width}d".format(Locale.ROOT, entry.endLine)
+            else -> null
+        }
 
     private sealed interface Source {
         class Resolved(

@@ -50,22 +50,39 @@ internal object OutboundPromptBuilder {
         returns: List<ReturnedSummary>,
     ): Decision {
         val text = rawInput.trim()
-        val mention = AgentMention.parse(text, agents.map { it.name })
-        if (mention != null) {
-            val definition = agents.first { it.name == mention.name }
-            return when {
-                attachments.isNotEmpty() || skills.isNotEmpty() ->
-                    Decision.BlockedAgentMention(
-                        "Remove attachments and skill mentions before starting an agent this way.",
-                    )
-                mention.instructions.isEmpty() -> Decision.StartDraftHandoff(definition)
-                else -> Decision.StartDirectAgent(definition, mention.instructions)
-            }
-        }
+        decideAgentMention(text, agents, attachments, skills)?.let { return it }
         SessionOption.fromCommand(text)?.let { return Decision.ApplySessionOption(it) }
 
+        val (returnBlocks, unreadable) = collectReturnBlocks(returns)
+        val skillBlocks = skills.map(::skillBlock)
+        val attachmentBlocks =
+            attachments.map { PrependedBlock(AttachmentFileLink.markdown(it.filePath, it.summary), it.body) }
+        val prepended = returnBlocks + skillBlocks + attachmentBlocks
+        if (text.isEmpty() && prepended.isEmpty()) {
+            return if (unreadable.isEmpty()) Decision.Empty else Decision.SendTurn("", "", "", unreadable)
+        }
+        return buildSendTurn(text, prepended, unreadable)
+    }
+
+    private fun decideAgentMention(
+        text: String,
+        agents: List<AgentDefinition>,
+        attachments: List<ChatAttachments.PendingAttachment>,
+        skills: List<SkillBlockInput>,
+    ): Decision? {
+        val mention = AgentMention.parse(text, agents.map { it.name }) ?: return null
+        val definition = agents.first { it.name == mention.name }
+        return when {
+            attachments.isNotEmpty() || skills.isNotEmpty() ->
+                Decision.BlockedAgentMention("Remove attachments and skill mentions before starting an agent this way.")
+            mention.instructions.isEmpty() -> Decision.StartDraftHandoff(definition)
+            else -> Decision.StartDirectAgent(definition, mention.instructions)
+        }
+    }
+
+    private fun collectReturnBlocks(returns: List<ReturnedSummary>): Pair<List<PrependedBlock>, List<String>> {
         val unreadable = mutableListOf<String>()
-        val returnBlocks =
+        val blocks =
             returns.mapNotNull { returned ->
                 val body = returned.content?.takeIf { it.isNotBlank() }
                 if (body == null) {
@@ -78,44 +95,39 @@ internal object OutboundPromptBuilder {
                     )
                 }
             }
-        val skillBlocks = skills.map(::skillBlock)
-        val attachmentBlocks =
-            attachments.map { PrependedBlock(AttachmentFileLink.markdown(it.filePath, it.summary), it.body) }
-        val prepended = returnBlocks + skillBlocks + attachmentBlocks
-        if (text.isEmpty() && prepended.isEmpty()) {
-            return if (unreadable.isEmpty()) {
-                Decision.Empty
-            } else {
-                Decision.SendTurn("", "", "", unreadable)
-            }
-        }
+        return blocks to unreadable
+    }
 
+    private fun buildSendTurn(
+        text: String,
+        prepended: List<PrependedBlock>,
+        unreadable: List<String>,
+    ): Decision.SendTurn {
         val attached = prepended.joinToString("\n\n") { it.body }
-        val apiMessage =
-            when {
-                prepended.isEmpty() -> text
-                text.isEmpty() -> attached
-                else -> "$attached\n\n$text"
-            }
         val markers =
             if (prepended.size == 1) {
                 prepended.first().marker
             } else {
                 prepended.joinToString("\n") { "- ${it.marker}" }
             }
-        val displayMarkdown =
-            when {
-                prepended.isEmpty() -> text
-                text.isEmpty() -> markers
-                else -> "$markers\n\n$text"
-            }
         return Decision.SendTurn(
-            apiMessage = apiMessage,
-            displayMarkdown = displayMarkdown,
+            apiMessage = combine(attached, text, prepended.isEmpty()),
+            displayMarkdown = combine(markers, text, prepended.isEmpty()),
             promptDraft = text,
             unreadableReturns = unreadable,
         )
     }
+
+    private fun combine(
+        prefix: String,
+        text: String,
+        noPrefix: Boolean,
+    ): String =
+        when {
+            noPrefix -> text
+            text.isEmpty() -> prefix
+            else -> "$prefix\n\n$text"
+        }
 
     private fun skillBlock(skill: SkillBlockInput): PrependedBlock =
         PrependedBlock(

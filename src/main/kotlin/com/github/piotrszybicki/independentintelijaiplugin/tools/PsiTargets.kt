@@ -13,8 +13,8 @@ import com.intellij.psi.PsiNamedElement
 import com.intellij.psi.util.PsiTreeUtil
 import java.io.File
 
-object PsiTargets : PsiPathResolver, PsiElementResolver {
-    override fun resolveProjectPath(
+object PsiTargets {
+    fun resolveProjectPath(
         project: Project,
         relativePath: String,
     ): File? {
@@ -22,7 +22,7 @@ object PsiTargets : PsiPathResolver, PsiElementResolver {
         return ProjectPaths.resolve(File(basePath), relativePath)
     }
 
-    override fun resolveProjectFile(
+    fun resolveProjectFile(
         project: Project,
         relativePath: String,
     ): VirtualFile? {
@@ -30,7 +30,7 @@ object PsiTargets : PsiPathResolver, PsiElementResolver {
         return LocalFileSystem.getInstance().findFileByIoFile(target)
     }
 
-    override fun resolveElement(
+    fun resolveElement(
         project: Project,
         relativePath: String,
         line: Int,
@@ -64,12 +64,12 @@ object PsiTargets : PsiPathResolver, PsiElementResolver {
         }
     }
 
-    override fun resolveTarget(
+    fun resolveTarget(
         project: Project,
         relativePath: String,
         line: Int,
         symbolName: String,
-        occurrence: Int,
+        occurrence: Int = 1,
     ): PsiElement? =
         ReadAction.computeBlocking<PsiElement?, RuntimeException> {
             val resolved =
@@ -81,7 +81,7 @@ object PsiTargets : PsiPathResolver, PsiElementResolver {
             resolved ?: resolveElement(project, relativePath, line, symbolName)
         }
 
-    override fun resolvePsiFile(
+    fun resolvePsiFile(
         project: Project,
         relativePath: String,
     ): PsiFile? =
@@ -90,7 +90,7 @@ object PsiTargets : PsiPathResolver, PsiElementResolver {
             PsiManager.getInstance(project).findFile(vf)
         }
 
-    override fun isInProject(
+    fun isInProject(
         project: Project,
         element: PsiElement,
     ): Boolean {
@@ -137,7 +137,7 @@ object PsiTargets : PsiPathResolver, PsiElementResolver {
 
     private fun isIdentifierChar(c: Char?): Boolean = c != null && (c.isLetterOrDigit() || c == '_' || c == '$')
 
-    override fun relativePath(
+    fun relativePath(
         project: Project,
         vf: VirtualFile,
     ): String {

@@ -25,35 +25,7 @@ internal object LibrarySuggestions {
         var failure: Exception? = null
         for (contributor in ChooseByNameContributor.CLASS_EP_NAME.extensionList) {
             try {
-                val items =
-                    ReadAction.computeBlocking<Array<NavigationItem>, RuntimeException> {
-                        contributor.getItemsByName(simpleName, simpleName, project, true)
-                    }
-                for (item in items) {
-                    val suggestion =
-                        ReadAction.computeBlocking<LibraryClasses.Suggestion?, RuntimeException> {
-                            if (item.name != simpleName) return@computeBlocking null
-                            val element = item as? PsiElement ?: return@computeBlocking null
-                            val target = element.navigationElement
-                            val vf = target.containingFile?.virtualFile ?: return@computeBlocking null
-                            if (!index.isInLibrary(vf)) {
-                                return@computeBlocking null
-                            }
-                            val definitionName =
-                                ElementDescriptionUtil
-                                    .getElementDescription(target, UsageViewLongNameLocation.INSTANCE)
-                                    .ifBlank { simpleName }
-                            val exposedName =
-                                ElementDescriptionUtil
-                                    .getElementDescription(element, UsageViewLongNameLocation.INSTANCE)
-                            LibraryClasses.Suggestion(
-                                definitionName,
-                                vf.path,
-                                exposedName.takeIf { element != target && it.contains('.') && it != definitionName },
-                            )
-                        }
-                    if (suggestion != null) results.add(suggestion)
-                }
+                results.addAll(suggestionsFrom(contributor, project, index, simpleName))
             } catch (e: ProcessCanceledException) {
                 throw e
             } catch (e: Exception) {
@@ -108,5 +80,43 @@ internal object LibrarySuggestions {
                 true,
             )
             candidates
+        }
+
+    private fun suggestionsFrom(
+        contributor: ChooseByNameContributor,
+        project: Project,
+        index: ProjectFileIndex,
+        simpleName: String,
+    ): List<LibraryClasses.Suggestion> {
+        val items =
+            ReadAction.computeBlocking<Array<NavigationItem>, RuntimeException> {
+                contributor.getItemsByName(simpleName, simpleName, project, true)
+            }
+        return items.mapNotNull { describeSuggestion(it, index, simpleName) }
+    }
+
+    private fun describeSuggestion(
+        item: NavigationItem,
+        index: ProjectFileIndex,
+        simpleName: String,
+    ): LibraryClasses.Suggestion? =
+        ReadAction.computeBlocking<LibraryClasses.Suggestion?, RuntimeException> {
+            if (item.name != simpleName) return@computeBlocking null
+            val element = item as? PsiElement ?: return@computeBlocking null
+            val target = element.navigationElement
+            val vf = target.containingFile?.virtualFile ?: return@computeBlocking null
+            if (!index.isInLibrary(vf)) return@computeBlocking null
+            val definitionName =
+                ElementDescriptionUtil
+                    .getElementDescription(target, UsageViewLongNameLocation.INSTANCE)
+                    .ifBlank { simpleName }
+            val exposedName =
+                ElementDescriptionUtil
+                    .getElementDescription(element, UsageViewLongNameLocation.INSTANCE)
+            LibraryClasses.Suggestion(
+                definitionName,
+                vf.path,
+                exposedName.takeIf { element != target && it.contains('.') && it != definitionName },
+            )
         }
 }

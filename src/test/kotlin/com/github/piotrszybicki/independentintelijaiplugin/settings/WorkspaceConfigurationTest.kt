@@ -11,79 +11,87 @@ import org.junit.Test
 class WorkspaceConfigurationTest {
     @Test
     fun `workspace state round-trips through IntelliJ XML serializer`() {
-        val original =
-            WorkspaceConfigurationState.State(
-                initializedFromAppDefaults = true,
-                activeConfiguration = "Anthropic Claude",
-                activeModel = "claude-opus-5",
-                maxIterations = 25,
-                confirmMcpToolCalls = false,
-                enabledTools = "ask,read_project_file",
-                skillPaths = ".skills\n/extra/skills",
-                enabledSkills = "ci-checks",
-                systemPrompt = "You are a helpful IntelliJ assistant on \${sys:os.name}.",
-                providerPreferences =
-                    mutableListOf(
-                        WorkspaceConfigurationState.ProviderPreferenceState(
-                            providerName = "Anthropic Claude",
-                            thinking = ThinkingMode.OFF.fileName,
-                            effort = Effort.HIGH.fileName,
-                            contextWindowTokens = 128000,
-                            requestTimeoutSeconds = 120,
-                        ),
-                    ),
-                mcpServers =
-                    mutableListOf(
-                        WorkspaceConfigurationState.McpServerState(
-                            name = "github",
-                            url = "https://api.githubcopilot.com/mcp/",
-                            headers = mutableMapOf("Authorization" to "Bearer \${env:GITHUB_PAT}"),
-                            enabled = true,
-                            restrictTools = true,
-                            tools = mutableListOf("get_me", "get_commit"),
-                        ),
-                    ),
-                agents =
-                    mutableListOf(
-                        WorkspaceConfigurationState.AgentRosterEntryState(
-                            name = "reviewer",
-                            description = "Reviews PRs",
-                            prompt = "Be thorough",
-                            tools = mutableListOf("git_diff"),
-                            overrideMcpTools = true,
-                            mcpTools = mutableListOf("github/*"),
-                            skills = mutableListOf("ci-checks"),
-                            configurationName = "Anthropic Claude",
-                            model = "claude-sonnet-5",
-                        ),
-                    ),
-                conversationDefaults =
-                    WorkspaceConfigurationState.ConversationDefaultsState(
-                        overrideTools = true,
-                        tools = mutableListOf("read_project_file"),
-                        overrideMcpTools = true,
-                        mcpTools = mutableListOf("github/get_me"),
-                        skills = mutableListOf("ci-checks"),
-                        maxToolOutputTokens = 750,
-                        checkToolOutputTokens = false,
-                    ),
-                summarizer =
-                    WorkspaceConfigurationState.SummarizerState(
-                        configurationName = "OpenAI GPT",
-                        model = "gpt-5-mini",
-                        maxTokens = 900,
-                        minInputTokens = 300,
-                        thinking = ThinkingMode.OFF.fileName,
-                        prompt = "Summarize briefly",
-                    ),
-                findInFilesBlockedPhrases = mutableListOf("secret", "password"),
-                usageDatabaseEnabled = false,
-            )
+        val original = sampleWorkspaceState()
 
         val xml = serialize(original)
         val restored = deserialize<WorkspaceConfigurationState.State>(xml!!)
         assertEquals(original, restored)
     }
+
+    private fun sampleWorkspaceState(): WorkspaceConfigurationState.State =
+        WorkspaceConfigurationState.State(
+            initializedFromAppDefaults = true,
+            activeConfiguration = "Anthropic Claude",
+            activeModel = "claude-opus-5",
+            maxIterations = 25,
+            confirmMcpToolCalls = false,
+            enabledTools = "ask,read_project_file",
+            skillPaths = ".skills\n/extra/skills",
+            enabledSkills = "ci-checks",
+            systemPrompt = "You are a helpful IntelliJ assistant on \${sys:os.name}.",
+            providerPreferences = sampleProviderPreferences(),
+            mcpServers = sampleMcpServers(),
+            agents = sampleAgents(),
+            conversationDefaults =
+                WorkspaceConfigurationState.ConversationDefaultsState(
+                    overrideTools = true,
+                    tools = mutableListOf("read_project_file"),
+                    overrideMcpTools = true,
+                    mcpTools = mutableListOf("github/get_me"),
+                    skills = mutableListOf("ci-checks"),
+                    maxToolOutputTokens = 750,
+                    checkToolOutputTokens = false,
+                ),
+            summarizer =
+                WorkspaceConfigurationState.SummarizerState(
+                    configurationName = "OpenAI GPT",
+                    model = "gpt-5-mini",
+                    maxTokens = 900,
+                    minInputTokens = 300,
+                    thinking = ThinkingMode.OFF.fileName,
+                    prompt = "Summarize briefly",
+                ),
+            findInFilesBlockedPhrases = mutableListOf("secret", "password"),
+            usageDatabaseEnabled = false,
+        )
+
+    private fun sampleProviderPreferences() =
+        mutableListOf(
+            WorkspaceConfigurationState.ProviderPreferenceState(
+                providerName = "Anthropic Claude",
+                thinking = ThinkingMode.OFF.fileName,
+                effort = Effort.HIGH.fileName,
+                contextWindowTokens = 128000,
+                requestTimeoutSeconds = 120,
+            ),
+        )
+
+    private fun sampleMcpServers() =
+        mutableListOf(
+            WorkspaceConfigurationState.McpServerState(
+                name = "github",
+                url = "https://api.githubcopilot.com/mcp/",
+                headers = mutableMapOf("Authorization" to "Bearer \${env:GITHUB_PAT}"),
+                enabled = true,
+                restrictTools = true,
+                tools = mutableListOf("get_me", "get_commit"),
+            ),
+        )
+
+    private fun sampleAgents() =
+        mutableListOf(
+            WorkspaceConfigurationState.AgentRosterEntryState(
+                name = "reviewer",
+                description = "Reviews PRs",
+                prompt = "Be thorough",
+                tools = mutableListOf("git_diff"),
+                overrideMcpTools = true,
+                mcpTools = mutableListOf("github/*"),
+                skills = mutableListOf("ci-checks"),
+                configurationName = "Anthropic Claude",
+                model = "claude-sonnet-5",
+            ),
+        )
 
     @Test
     fun `provider preferences override runtime settings while preserving JSON auth`() {

@@ -5,24 +5,16 @@ import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodin
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentTool
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentUsage
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalBroker
-import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalDecision
-import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalRequest
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ChatMessage
-import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.HistoryCompaction
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ReasoningOptions
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfigurations
 import com.github.piotrszybicki.independentintelijaiplugin.settings.WorkspaceConfigurationState
 import com.github.piotrszybicki.independentintelijaiplugin.tools.AskTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.SummarizeTool
-import com.google.gson.JsonObject
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
-import java.util.UUID
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Future
-import java.util.concurrent.atomic.AtomicBoolean
 
 internal class TurnCoordinator(
     private val project: Project,
@@ -49,50 +41,8 @@ internal class TurnCoordinator(
         fun saveCurrentChat(active: Boolean = true)
     }
 
-    private class PendingApproval(
-        val future: CompletableFuture<ApprovalDecision>,
-        @Volatile var handle: TranscriptInteractiveCards.ApprovalHandle? = null,
-    )
-
-    private class ActiveTurn(
-        val session: ConversationSession,
-        val costTracker: TurnCostTracker = TurnCostTracker().apply { begin() },
-    ) {
-        val chatId: String get() = session.id
-        val cancelled = AtomicBoolean(false)
-
-        @Volatile
-        var releasedBusy = false
-
-        @Volatile
-        var future: Future<*>? = null
-
-        var questionFuture: CompletableFuture<String?>? = null
-        var questionHandle: TranscriptInteractiveCards.QuestionHandle? = null
-        val pendingApprovals = ConcurrentHashMap<String, PendingApproval>()
-
-        fun cancelQuestion() {
-            val pending = questionFuture
-            val handle = questionHandle
-            questionFuture = null
-            questionHandle = null
-            if (pending != null && (pending.complete(null) || pending.getNow(null) == null)) {
-                handle?.cancel()
-            }
-        }
-
-        fun cancelApprovals() {
-            val entries = pendingApprovals.values.toList()
-            pendingApprovals.clear()
-            entries.forEach { pending ->
-                pending.future.complete(ApprovalDecision.Cancelled)
-                pending.handle?.settle("Cancelled")
-            }
-        }
-    }
-
     private val log = Logger.getInstance(TurnCoordinator::class.java)
-    private var activeTurn: ActiveTurn? = null
+    private var activeTurn: ActiveTurnState? = null
 
     val approvalBroker: ApprovalBroker =
         ChatApprovalBroker(
@@ -105,7 +55,7 @@ internal class TurnCoordinator(
                 if (running == null || running.cancelled.get() || running.chatId != chatId) {
                     false
                 } else {
-                    running.pendingApprovals[approvalId] = PendingApproval(future)
+                    running.pendingApprovals[approvalId] = ActiveTurnState.PendingApproval(future)
                     true
                 }
             },
@@ -140,7 +90,7 @@ internal class TurnCoordinator(
 
     fun startTurn(sizeBeforeTurn: Int) {
         val session = currentSession()
-        val running = ActiveTurn(session)
+        val running = ActiveTurnState(session)
         activeTurn = running
         callbacks.onBusyChanged(true)
         ledger.failure.clearRequestFailure()
@@ -151,10 +101,8 @@ internal class TurnCoordinator(
             AgentConfigurations
                 .getInstance(project)
                 .resolve(configurationName, providerBar.modelName)
-        val model = configuration.model
         val maxIterations = WorkspaceConfigurationState.getInstance(project).state.maxIterations
         val outputDefaults = AgentConfigurations.getInstance(project).conversationDefaults().defaults
-        val contextWindow = configuration.contextWindowTokens
         val agentPrompt = session.activeAgent?.prompt.orEmpty()
 
         askTool?.bind { question, answers -> presentQuestion(running, question, answers) }
@@ -162,50 +110,78 @@ internal class TurnCoordinator(
 
         running.future =
             ApplicationManager.getApplication().executeOnPooledThread {
-                val endpoint = AICodingAgentEndpoint.from(configuration)
-                if (endpoint.token.isBlank()) {
-                    ApplicationManager.getApplication().invokeLater({
-                        if (!isStillCurrentChat(running)) return@invokeLater
-                        val dropped = session.rollbackMessagesTo(sizeBeforeTurn)
-                        if (activeTurn === running) {
-                            activeTurn = null
-                            callbacks.onBusyChanged(false)
-                        }
-                        offerRetry(sizeBeforeTurn, dropped)
-                        ChatDialogs.promptForMissingApiKey(project, configuration)
-                    }, project.disposed)
-                    return@executeOnPooledThread
-                }
-
-                try {
-                    val reasoning = ReasoningOptions.from(configuration)
-                    agent.run(
-                        endpoint = endpoint,
-                        model = model,
-                        maxIterations = maxIterations,
-                        contextWindowTokens = contextWindow,
-                        history = session.messages,
-                        listener = createListener(running, model),
-                        isCancelled = running.cancelled::get,
-                        reasoning = reasoning,
-                        conversationId = session.id,
-                        maxToolOutputTokens = outputDefaults.maxToolOutputTokens,
-                        checkToolOutputTokens = outputDefaults.checkToolOutputTokens,
-                        meter = session.contextMeter,
-                        agentPrompt = agentPrompt,
-                    )
-                    ApplicationManager.getApplication().invokeLater({ endTurn(running) }, project.disposed)
-                } catch (e: Throwable) {
-                    log.warn("The turn failed", e)
-                    val message = if (running.cancelled.get()) null else e.message ?: "The request failed."
-                    ApplicationManager.getApplication().invokeLater({
-                        if (message != null && isStillCurrentChat(running)) {
-                            reportTurnFailure(session, sizeBeforeTurn, message)
-                        }
-                        endTurn(running)
-                    }, project.disposed)
-                }
+                executeTurnWorker(
+                    running,
+                    session,
+                    configuration,
+                    sizeBeforeTurn,
+                    maxIterations,
+                    outputDefaults,
+                    agentPrompt,
+                )
             }
+    }
+
+    @Suppress("LongParameterList")
+    private fun executeTurnWorker(
+        running: ActiveTurnState,
+        session: ConversationSession,
+        configuration: com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfiguration,
+        sizeBeforeTurn: Int,
+        maxIterations: Int,
+        outputDefaults: com.github.piotrszybicki.independentintelijaiplugin.settings.ConversationDefaultsConfig,
+        agentPrompt: String,
+    ) {
+        val endpoint = AICodingAgentEndpoint.from(configuration)
+        if (endpoint.token.isBlank()) {
+            handleMissingApiKey(running, session, configuration, sizeBeforeTurn)
+            return
+        }
+        try {
+            agent.run(
+                endpoint = endpoint,
+                model = configuration.model,
+                maxIterations = maxIterations,
+                contextWindowTokens = configuration.contextWindowTokens,
+                history = session.messages,
+                listener = createListener(running, configuration.model),
+                isCancelled = running.cancelled::get,
+                reasoning = ReasoningOptions.from(configuration),
+                conversationId = session.id,
+                maxToolOutputTokens = outputDefaults.maxToolOutputTokens,
+                checkToolOutputTokens = outputDefaults.checkToolOutputTokens,
+                meter = session.contextMeter,
+                agentPrompt = agentPrompt,
+            )
+            ApplicationManager.getApplication().invokeLater({ endTurn(running) }, project.disposed)
+        } catch (e: Throwable) {
+            log.warn("The turn failed", e)
+            val message = if (running.cancelled.get()) null else e.message ?: "The request failed."
+            ApplicationManager.getApplication().invokeLater({
+                if (message != null && isStillCurrentChat(running)) {
+                    reportTurnFailure(session, sizeBeforeTurn, message)
+                }
+                endTurn(running)
+            }, project.disposed)
+        }
+    }
+
+    private fun handleMissingApiKey(
+        running: ActiveTurnState,
+        session: ConversationSession,
+        configuration: com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfiguration,
+        sizeBeforeTurn: Int,
+    ) {
+        ApplicationManager.getApplication().invokeLater({
+            if (!isStillCurrentChat(running)) return@invokeLater
+            val dropped = session.rollbackMessagesTo(sizeBeforeTurn)
+            if (activeTurn === running) {
+                activeTurn = null
+                callbacks.onBusyChanged(false)
+            }
+            offerRetry(sizeBeforeTurn, dropped)
+            ChatDialogs.promptForMissingApiKey(project, configuration)
+        }, project.disposed)
     }
 
     fun cancelTurn() {
@@ -240,9 +216,9 @@ internal class TurnCoordinator(
         ledger.recordEvent(TranscriptTurnSink.Event.LiveCost(null))
     }
 
-    private fun isStillCurrentChat(running: ActiveTurn): Boolean = currentSession().id == running.chatId
+    private fun isStillCurrentChat(running: ActiveTurnState): Boolean = currentSession().id == running.chatId
 
-    private fun endTurn(running: ActiveTurn) {
+    private fun endTurn(running: ActiveTurnState) {
         val isLatestTurn = activeTurn === running
         if (isLatestTurn) {
             activeTurn = null
@@ -304,7 +280,7 @@ internal class TurnCoordinator(
     }
 
     private fun presentQuestion(
-        running: ActiveTurn,
+        running: ActiveTurnState,
         question: String,
         answers: List<String>,
     ): String? {
@@ -335,121 +311,22 @@ internal class TurnCoordinator(
     }
 
     private fun createListener(
-        running: ActiveTurn,
+        running: ActiveTurnState,
         model: String,
     ): AICodingAgent.Listener =
-        object : AICodingAgent.Listener {
-            override fun onAssistantText(text: String) {
-                if (text.isBlank()) return
-                onEdtIfCurrent(running) {
-                    ledger.recordEvent(TranscriptTurnSink.Event.AssistantText(text))
-                }
-            }
-
-            override fun onThinking(summary: String) {
-                onEdtIfCurrent(running) {
-                    ledger.recordEvent(TranscriptTurnSink.Event.Thinking(summary))
-                }
-            }
-
-            override fun onUsage(usage: AICodingAgentUsage) {
-                onEdtIfCurrent(running) {
-                    callbacks.onUsageAdded(usage)
-                    val total = running.costTracker.add(model, usage) ?: return@onEdtIfCurrent
-                    ledger.recordEvent(
-                        TranscriptTurnSink.Event.LiveCost(
-                            TurnCostTracker.label(total),
-                            TurnCostTracker.tooltip(running.costTracker.model, running.costTracker.requests),
-                        ),
-                    )
-                }
-            }
-
-            override fun onCompacted(result: HistoryCompaction.Result) {
-                onEdtIfCurrent(running) {
-                    ledger.recordEvent(TranscriptTurnSink.Event.Compaction(result))
-                }
-            }
-
-            override fun onContext(
-                usedTokens: Int,
-                windowTokens: Int,
-            ) {
-                onEdtIfCurrent(running) {
-                    callbacks.onContextUpdated(usedTokens, windowTokens)
-                }
-            }
-
-            override fun onToolStarted(
-                call: AICodingAgent.ToolCallId,
-                name: String,
-                input: JsonObject,
-                interruptible: Boolean,
-            ) {
-                onEdtIfCurrent(running) {
-                    ledger.status.setCancellable(interruptible)
-                    ledger.startToolCall(
-                        call.requestId,
-                        name,
-                        ToolSummary.summarize(input),
-                        ToolSummary.details(input, ""),
-                    )
-                }
-            }
-
-            override fun onToolCall(
-                call: AICodingAgent.ToolCallId,
-                name: String,
-                input: JsonObject,
-                result: String,
-                outcome: AICodingAgent.ToolOutcome,
-                overTokenLimit: Boolean,
-            ) {
-                onEdtIfCurrent(running) {
-                    ledger.status.setCancellable(true)
-                    val status =
-                        when (outcome) {
-                            AICodingAgent.ToolOutcome.OK -> ChatTranscript.ToolStatus.DONE
-                            AICodingAgent.ToolOutcome.FAILED -> ChatTranscript.ToolStatus.FAILED
-                            AICodingAgent.ToolOutcome.CANCELLED -> ChatTranscript.ToolStatus.CANCELLED
-                        }
-                    ledger.completeToolCall(
-                        requestId = call.requestId,
-                        name = name,
-                        summary = ToolSummary.summarize(input),
-                        details = ToolSummary.details(input, result),
-                        status = status,
-                        overTokenLimit = overTokenLimit,
-                    )
-                }
-            }
-
-            override fun onMaxIterations(used: Int): Boolean {
-                if (running.cancelled.get()) return false
-                val decision =
-                    approvalBroker.requestApproval(
-                        ApprovalRequest.ToolCallLimit(
-                            id = UUID.randomUUID().toString(),
-                            conversationId = running.chatId,
-                            usedRounds = used,
-                        ),
-                    )
-                val extend = decision is ApprovalDecision.Approved
-                onEdtIfCurrent(running) {
-                    val message =
-                        if (extend) {
-                            "Tool-call limit reached — continuing."
-                        } else {
-                            "Stopped after $used rounds of tool calls. The reply is incomplete."
-                        }
-                    ledger.recordEvent(TranscriptTurnSink.Event.Error(message))
-                }
-                return extend
-            }
-        }
+        TurnListenerAdapter(
+            chatId = running.chatId,
+            model = model,
+            costTracker = running.costTracker,
+            isCancelled = running.cancelled::get,
+            ledger = ledger,
+            approvalBroker = approvalBroker,
+            callbacks = callbacks,
+            onEdtIfCurrent = { block -> onEdtIfCurrent(running, block) },
+        )
 
     private fun onEdtIfCurrent(
-        running: ActiveTurn,
+        running: ActiveTurnState,
         block: () -> Unit,
     ) {
         ApplicationManager.getApplication().invokeLater({

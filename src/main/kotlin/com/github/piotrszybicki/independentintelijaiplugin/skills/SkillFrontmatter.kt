@@ -11,39 +11,7 @@ object SkillFrontmatter {
         val fields = mutableMapOf<String, String>()
         var i = open + 1
         while (i < close) {
-            val line = lines[i]
-            if (line.isBlank() || line.startsWith(" ") || line.startsWith("\t") || line.trimStart().startsWith("#")) {
-                i++
-                continue
-            }
-
-            val colon = line.indexOf(':')
-            if (colon <= 0) {
-                i++
-                continue
-            }
-
-            val key = line.substring(0, colon).trim()
-            val rest = line.substring(colon + 1).trim()
-
-            if (rest.startsWith("|") || rest.startsWith(">")) {
-                val folded = rest.startsWith(">")
-                val body = mutableListOf<String>()
-                i++
-                while (i < close && (lines[i].isBlank() || lines[i].startsWith(" ") || lines[i].startsWith("\t"))) {
-                    body.add(lines[i].trim())
-                    i++
-                }
-                fields[key] =
-                    if (folded) {
-                        body.filter { it.isNotEmpty() }.joinToString(" ")
-                    } else {
-                        body.joinToString("\n").trim()
-                    }
-            } else {
-                fields[key] = unquote(rest)
-                i++
-            }
+            i = parseEntry(lines, i, close, fields)
         }
         return fields
     }
@@ -54,6 +22,52 @@ object SkillFrontmatter {
         val close = closingFence(lines, open + 1) ?: return text
         return lines.drop(close + 1).joinToString("\n")
     }
+
+    private fun parseEntry(
+        lines: List<String>,
+        start: Int,
+        close: Int,
+        fields: MutableMap<String, String>,
+    ): Int {
+        val line = lines[start]
+        if (isSkippable(line)) return start + 1
+        val colon = line.indexOf(':')
+        if (colon <= 0) return start + 1
+
+        val key = line.substring(0, colon).trim()
+        val rest = line.substring(colon + 1).trim()
+        if (!rest.startsWith("|") && !rest.startsWith(">")) {
+            fields[key] = unquote(rest)
+            return start + 1
+        }
+        return parseBlockScalar(lines, start + 1, close, rest.startsWith(">"), key, fields)
+    }
+
+    private fun parseBlockScalar(
+        lines: List<String>,
+        from: Int,
+        close: Int,
+        folded: Boolean,
+        key: String,
+        fields: MutableMap<String, String>,
+    ): Int {
+        val body = mutableListOf<String>()
+        var i = from
+        while (i < close && (lines[i].isBlank() || lines[i].startsWith(" ") || lines[i].startsWith("\t"))) {
+            body.add(lines[i].trim())
+            i++
+        }
+        fields[key] =
+            if (folded) {
+                body.filter { it.isNotEmpty() }.joinToString(" ")
+            } else {
+                body.joinToString("\n").trim()
+            }
+        return i
+    }
+
+    private fun isSkippable(line: String): Boolean =
+        line.isBlank() || line.startsWith(" ") || line.startsWith("\t") || line.trimStart().startsWith("#")
 
     private fun openingFence(lines: List<String>): Int? {
         val first = lines.indexOfFirst { it.isNotBlank() }

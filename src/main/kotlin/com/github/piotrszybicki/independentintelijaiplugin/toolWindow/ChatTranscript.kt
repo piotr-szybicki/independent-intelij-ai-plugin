@@ -2,25 +2,20 @@ package com.github.piotrszybicki.independentintelijaiplugin.toolWindow
 
 import com.intellij.openapi.project.Project
 import com.intellij.ui.components.JBScrollPane
-import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBUI
-import java.awt.Dimension
-import java.awt.Rectangle
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 import javax.swing.JComponent
-import javax.swing.JPanel
 import javax.swing.ScrollPaneConstants
-import javax.swing.Scrollable
 import javax.swing.SwingUtilities
 
+// Cohesive Swing transcript view exposing row insertion and status controls.
+@Suppress("TooManyFunctions")
 internal class ChatTranscript(
     private val project: Project,
     onCancel: () -> Unit,
     private val onSideChat: (String) -> Unit = {},
-) : TranscriptMessages,
-    TranscriptFailure,
-    TranscriptTools,
+) : TranscriptFailure,
     TranscriptStatus {
     private val rows = mutableListOf<ChatRow>()
     private val placeholder = PlaceholderRow()
@@ -93,18 +88,18 @@ internal class ChatTranscript(
         ): LiveConsoleHandle
     }
 
-    override fun addRestoreCheckpoint(onRestore: () -> Unit) {
+    fun addRestoreCheckpoint(onRestore: () -> Unit) {
         addRow(RestoreCheckpointRow(onRestore))
     }
 
-    override fun addUserMessage(markdown: String) {
+    fun addUserMessage(markdown: String) {
         endAiTurn()
         clearRequestFailure()
         lastToolGroup = null
         addRow(UserRow(markdown, project, onSideChat).also { lastUserRow = it })
     }
 
-    override fun addHandoff(
+    fun addHandoff(
         agentName: String,
         description: String,
         specName: String,
@@ -130,7 +125,7 @@ internal class ChatTranscript(
         )
     }
 
-    override fun lastTurnMarkdown(): String = lastTurn?.finalMarkdown().orEmpty()
+    fun lastTurnMarkdown(): String = lastTurn?.finalMarkdown().orEmpty()
 
     override fun markRequestFailed(onRetry: () -> Unit) {
         val request = lastToolGroup ?: lastUserRow
@@ -153,7 +148,7 @@ internal class ChatTranscript(
         content.repaint()
     }
 
-    override fun addAssistantMessage(markdown: String) =
+    fun addAssistantMessage(markdown: String) =
         intoAiTurn(
             AssistantRow(
                 markdown,
@@ -180,23 +175,23 @@ internal class ChatTranscript(
         )? = null,
     ): ApprovalRow = ApprovalRow(request, title, summaryHtml, onDecision, savedStatus).also { intoAiTurn(it) }
 
-    override fun addToolCall(
+    fun addToolCall(
         requestId: String,
         name: String,
         summary: String,
         details: String,
-        status: ToolStatus,
-        overTokenLimit: Boolean,
+        status: ToolStatus = ToolStatus.DONE,
+        overTokenLimit: Boolean = false,
     ): RunningTool = ToolRow(name, summary, details, status, overTokenLimit).also { intoToolGroup(requestId, it) }
 
-    override fun startToolCall(
+    fun startToolCall(
         requestId: String,
         name: String,
         summary: String,
         details: String,
     ): RunningTool = ToolRow(name, summary, details, ToolStatus.RUNNING).also { intoToolGroup(requestId, it) }
 
-    override fun endAiTurn() {
+    fun endAiTurn() {
         currentTurn = null
         pendingCost = null
         closeToolGroup()
@@ -343,27 +338,5 @@ internal class ChatTranscript(
             val bar = scrollPane.verticalScrollBar
             bar.value = bar.maximum
         }
-    }
-
-    private class TranscriptPanel :
-        JPanel(VerticalLayout(ChatMetrics.rowGap, VerticalLayout.FILL)),
-        Scrollable {
-        override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
-
-        override fun getScrollableUnitIncrement(
-            visibleRect: Rectangle,
-            orientation: Int,
-            direction: Int,
-        ) = JBUI.scale(16)
-
-        override fun getScrollableBlockIncrement(
-            visibleRect: Rectangle,
-            orientation: Int,
-            direction: Int,
-        ) = visibleRect.height
-
-        override fun getScrollableTracksViewportWidth() = true
-
-        override fun getScrollableTracksViewportHeight() = false
     }
 }

@@ -14,8 +14,7 @@ import java.io.File
 @Service(Service.Level.PROJECT)
 class McpService(
     private val project: Project,
-) : Disposable,
-    McpCatalog {
+) : Disposable {
     data class ServerStatus(
         val name: String,
         val target: String,
@@ -38,7 +37,7 @@ class McpService(
     private val selection = McpToolSelection()
 
     @Synchronized
-    override fun tools(): List<AICodingAgentTool> {
+    fun tools(): List<AICodingAgentTool> {
         val all = current().flatMap { it.tools }
         val enabledSet = selection.enabled(emptySet())
         return all.filter { it.name in enabledSet }
@@ -67,13 +66,13 @@ class McpService(
 
     /** Every tool every connected server offers, before the settings page's selection narrows it. */
     @Synchronized
-    override fun allTools(): List<AICodingAgentTool> = current().flatMap { it.tools }
+    fun allTools(): List<AICodingAgentTool> = current().flatMap { it.tools }
 
     @Synchronized
-    override fun statuses(): List<ServerStatus> = current().map { it.status }
+    fun statuses(): List<ServerStatus> = current().map { it.status }
 
     @Synchronized
-    override fun reload() {
+    fun reload() {
         connections?.forEach { runCatching { it.client?.close() } }
         connections = null
         builtFrom = null

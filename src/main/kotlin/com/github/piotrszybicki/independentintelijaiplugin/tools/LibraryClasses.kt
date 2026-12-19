@@ -66,25 +66,7 @@ internal object LibraryClasses {
         val index = ProjectFileIndex.getInstance(project)
         val byPath = LinkedHashMap<String, Candidate>()
 
-        for (contributor in ChooseByNameContributor.CLASS_EP_NAME.extensionList) {
-            val items =
-                runCatching {
-                    ReadAction.computeBlocking<Array<NavigationItem>, RuntimeException> {
-                        contributor.getItemsByName(simpleName, simpleName, project, true)
-                    }
-                }.getOrDefault(emptyArray())
-
-            for (item in items) {
-                val candidate = describe(project, index, item) ?: continue
-                if (qualified) {
-                    val matchesName = matchesQualifier(candidate.qualifiedName, trimmed)
-                    val matchesPath = matchesPythonPath(candidate.virtualFile.path, simpleName, trimmed)
-                    if (!matchesName && !matchesPath) continue
-                }
-                byPath.putIfAbsent("${candidate.virtualFile.path}:${candidate.qualifiedName}", candidate)
-                if (byPath.size >= maxCandidates) break
-            }
-        }
+        collectFromContributors(project, index, trimmed, simpleName, qualified, maxCandidates, byPath)
 
         if (qualified && byPath.isEmpty()) {
             findPythonModules(project, index, trimmed, simpleName, maxCandidates).forEach { candidate ->
@@ -93,18 +75,7 @@ internal object LibraryClasses {
         }
 
         if (sourcePath != null && byPath.values.none { matchesSourcePath(it.virtualFile.path, sourcePath) }) {
-            val indexed =
-                try {
-                    LibrarySuggestions.indexedPythonClasses(project, index, simpleName)
-                } catch (e: ProcessCanceledException) {
-                    throw e
-                } catch (_: Exception) {
-                    emptyList()
-                }
-            indexed
-                .filter { matchesSourcePath(it.virtualFile.path, sourcePath) }
-                .filter { !qualified || matchesQualifier(it.qualifiedName, trimmed) }
-                .forEach { byPath.putIfAbsent("${it.virtualFile.path}:${it.qualifiedName}", it) }
+            collectFromPythonIndex(project, index, trimmed, simpleName, qualified, sourcePath, byPath)
         }
 
         val candidates =
@@ -120,6 +91,63 @@ internal object LibraryClasses {
                     ?.let { Resolution.Found(it) }
                     ?: Resolution.Ambiguous(candidates)
         }
+    }
+
+    private fun collectFromContributors(
+        project: Project,
+        index: ProjectFileIndex,
+        trimmed: String,
+        simpleName: String,
+        qualified: Boolean,
+        maxCandidates: Int,
+        byPath: LinkedHashMap<String, Candidate>,
+    ) {
+        for (contributor in ChooseByNameContributor.CLASS_EP_NAME.extensionList) {
+            val items =
+                runCatching {
+                    ReadAction.computeBlocking<Array<NavigationItem>, RuntimeException> {
+                        contributor.getItemsByName(simpleName, simpleName, project, true)
+                    }
+                }.getOrDefault(emptyArray())
+
+            for (item in items) {
+                val candidate = describe(project, index, item) ?: continue
+                if (qualified && !matchesCandidate(candidate, simpleName, trimmed)) continue
+                byPath.putIfAbsent("${candidate.virtualFile.path}:${candidate.qualifiedName}", candidate)
+                if (byPath.size >= maxCandidates) break
+            }
+        }
+    }
+
+    private fun matchesCandidate(
+        candidate: Candidate,
+        simpleName: String,
+        trimmed: String,
+    ): Boolean =
+        matchesQualifier(candidate.qualifiedName, trimmed) ||
+            matchesPythonPath(candidate.virtualFile.path, simpleName, trimmed)
+
+    private fun collectFromPythonIndex(
+        project: Project,
+        index: ProjectFileIndex,
+        trimmed: String,
+        simpleName: String,
+        qualified: Boolean,
+        sourcePath: String,
+        byPath: LinkedHashMap<String, Candidate>,
+    ) {
+        val indexed =
+            try {
+                LibrarySuggestions.indexedPythonClasses(project, index, simpleName)
+            } catch (e: ProcessCanceledException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+        indexed
+            .filter { matchesSourcePath(it.virtualFile.path, sourcePath) }
+            .filter { !qualified || matchesQualifier(it.qualifiedName, trimmed) }
+            .forEach { byPath.putIfAbsent("${it.virtualFile.path}:${it.qualifiedName}", it) }
     }
 
     private fun matchesQualifier(

@@ -129,83 +129,123 @@ class ConsoleDigest(
     }
 
     private fun flushRun() {
-        var prefix = runPrefix ?: return
-        var suffix = runSuffix
-        val count = runCount
-        val minLength = runMinLength
-        val last = runLast
-        val members = samples.toList()
+        val initialPrefix = runPrefix ?: return
+        val snapshot = takeRunSnapshot(initialPrefix)
+        val first = snapshot.members.firstOrNull() ?: return
+        if (first.isEmpty()) {
+            emit("")
+            return
+        }
+        if (snapshot.count < MIN_RUN_LINES) {
+            snapshot.members.forEach { emit(it) }
+            return
+        }
+        val (prefix, suffix) = clampAffixes(snapshot.prefix, snapshot.suffix, snapshot.minLength)
+        if (!recordRunSignature(prefix, suffix, snapshot.count)) return
+        emitRun(snapshot, prefix, suffix)
+    }
 
+    private data class RunSnapshot(
+        val prefix: String,
+        val suffix: String,
+        val count: Int,
+        val minLength: Int,
+        val last: String,
+        val members: List<String>,
+    )
+
+    private fun takeRunSnapshot(initialPrefix: String): RunSnapshot {
+        val snapshot = RunSnapshot(initialPrefix, runSuffix, runCount, runMinLength, runLast, samples.toList())
         runPrefix = null
         runSuffix = ""
         runLast = ""
         runCount = 0
         runMinLength = 0
         samples.clear()
+        return snapshot
+    }
 
-        val first = members.firstOrNull() ?: return
-        if (first.isEmpty()) {
-            emit("")
-            return
-        }
-        if (count < MIN_RUN_LINES) {
-            members.forEach { emit(it) }
-            return
-        }
+    private fun clampAffixes(
+        rawPrefix: String,
+        rawSuffix: String,
+        minLength: Int,
+    ): Pair<String, String> {
+        val prefix = if (rawPrefix.length > minLength) rawPrefix.take(minLength) else rawPrefix
+        val suffix =
+            if (prefix.length + rawSuffix.length > minLength) {
+                rawSuffix.takeLast(minLength - prefix.length)
+            } else {
+                rawSuffix
+            }
+        return prefix to suffix
+    }
 
-        if (prefix.length > minLength) prefix = prefix.take(minLength)
-        if (prefix.length + suffix.length > minLength) {
-            suffix = suffix.takeLast(minLength - prefix.length)
-        }
-
+    private fun recordRunSignature(
+        prefix: String,
+        suffix: String,
+        count: Int,
+    ): Boolean {
         val signature = prefix + "\u0000" + suffix
         val seen = runsPerSignature[signature] ?: 0
         if (seen >= MAX_RUNS_PER_SIGNATURE) {
             suppressedLines += count
-            return
+            return false
         }
         if (runsPerSignature.size < MAX_TRACKED_SIGNATURES) runsPerSignature[signature] = seen + 1
+        return true
+    }
 
-        val remaining = count - members.size
-
-        if (members.all { middleOf(it, prefix, suffix).isEmpty() }) {
-            emit(first)
-            emit("  ... and ${count - 1} more identical line(s)")
+    private fun emitRun(
+        snapshot: RunSnapshot,
+        rawPrefix: String,
+        rawSuffix: String,
+    ) {
+        val remaining = snapshot.count - snapshot.members.size
+        if (snapshot.members.all { middleOf(it, rawPrefix, rawSuffix).isEmpty() }) {
+            emit(snapshot.members.first())
+            emit("  ... and ${snapshot.count - 1} more identical line(s)")
             return
         }
 
-        prefix = prefix.dropLastWhile { it.isLetterOrDigit() }
-        suffix = suffix.dropWhile { it.isLetterOrDigit() }
-
-        val inline = members.all { middleOf(it, prefix, suffix).length <= MAX_INLINE_MIDDLE_CHARS }
+        var prefix = rawPrefix.dropLastWhile { it.isLetterOrDigit() }
+        var suffix = rawSuffix.dropWhile { it.isLetterOrDigit() }
+        val inline = snapshot.members.all { middleOf(it, prefix, suffix).length <= MAX_INLINE_MIDDLE_CHARS }
         if (!inline) {
             if (prefix.length < MIN_SHOWN_AFFIX_CHARS) prefix = ""
             if (suffix.length < MIN_SHOWN_AFFIX_CHARS) suffix = ""
         }
 
         if (prefix.isEmpty() && suffix.isEmpty()) {
-            members.forEach { emit(it) }
-            if (remaining > 0) emit("  ... and $remaining more similar line(s), last: $last")
+            snapshot.members.forEach { emit(it) }
+            if (remaining > 0) emit("  ... and $remaining more similar line(s), last: ${snapshot.last}")
             return
         }
 
-        val middles = members.map { middleOf(it, prefix, suffix) }
-        emit("$prefix\u2026$suffix  [$count lines]")
+        emitAffixedRun(snapshot, prefix, suffix, remaining, inline)
+    }
 
+    private fun emitAffixedRun(
+        snapshot: RunSnapshot,
+        prefix: String,
+        suffix: String,
+        remaining: Int,
+        inline: Boolean,
+    ) {
+        val middles = snapshot.members.map { middleOf(it, prefix, suffix) }
+        emit("$prefix\u2026$suffix  [${snapshot.count} lines]")
         if (inline) {
             val more =
                 if (remaining > 0) {
-                    ", ... and $remaining more, last: ${middleOf(last, prefix, suffix)}"
+                    ", ... and $remaining more, last: ${middleOf(snapshot.last, prefix, suffix)}"
                 } else {
                     ""
                 }
             emit("  " + middles.joinToString(", ") + more)
             return
         }
-
-        for (middle in middles) emit("  $middle")
+        middles.forEach { emit("  $it") }
         if (remaining > 0) {
-            emit("  ... and $remaining more, last: ${middleOf(last, prefix, suffix)}")
+            emit("  ... and $remaining more, last: ${middleOf(snapshot.last, prefix, suffix)}")
         }
     }
 
