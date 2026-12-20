@@ -3,6 +3,7 @@ package com.github.piotrszybicki.independentintelijaiplugin.tools
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.AICodingAgentTool
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ToolExecutionContext
 import com.github.piotrszybicki.independentintelijaiplugin.logging.ModelUsageDatabase
+import com.github.piotrszybicki.independentintelijaiplugin.logging.TempoTraceExporter
 import com.github.piotrszybicki.independentintelijaiplugin.settings.AgentConfigurations
 import com.github.piotrszybicki.independentintelijaiplugin.settings.EnvironmentToken
 import com.google.gson.JsonArray
@@ -87,15 +88,20 @@ class TavilySearchTool(
             "Error: Tavily search request failed."
         } finally {
             connection?.disconnect()
-            ModelUsageDatabase.recordTavilyCall(
-                context,
-                query,
-                status,
-                System.currentTimeMillis() - started,
-                error,
-                responseBody,
-            )
+            recordSearchCall(context, query, status, System.currentTimeMillis() - started, error, responseBody)
         }
+    }
+
+    private fun recordSearchCall(
+        context: ToolExecutionContext,
+        query: String,
+        status: Int?,
+        duration: Long,
+        error: String?,
+        responseBody: String?,
+    ) {
+        ModelUsageDatabase.recordTavilyCall(context, query, status, duration, error, responseBody)
+        TempoTraceExporter.recordTavilyCall(context, query, status, duration, error, responseBody)
     }
 }
 

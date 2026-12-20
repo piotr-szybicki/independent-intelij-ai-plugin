@@ -81,6 +81,8 @@ class WorkspaceConfigurationState : PersistentStateComponent<WorkspaceConfigurat
         var summarizer: SummarizerState = SummarizerState(),
         var findInFilesBlockedPhrases: MutableList<String> = mutableListOf(),
         var usageDatabaseEnabled: Boolean = true,
+        var tempoEnabled: Boolean = false,
+        var tempoUrl: String = "",
     )
 
     private var state = State()

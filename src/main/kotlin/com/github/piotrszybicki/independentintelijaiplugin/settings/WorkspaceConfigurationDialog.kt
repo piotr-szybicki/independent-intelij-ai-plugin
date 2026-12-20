@@ -1,6 +1,7 @@
 package com.github.piotrszybicki.independentintelijaiplugin.settings
 
 import com.github.piotrszybicki.independentintelijaiplugin.logging.ModelUsageDatabase
+import com.github.piotrszybicki.independentintelijaiplugin.logging.TempoSpanSender
 import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpService
 import com.github.piotrszybicki.independentintelijaiplugin.toolWindow.ChatToolWindowFactory
 import com.intellij.openapi.fileChooser.FileChooser
@@ -64,11 +65,16 @@ class WorkspaceConfigurationDialog(
 
     override fun doOKAction() {
         val previousDatabase = configurations.usageDatabase().database
+        val previousTempo = configurations.tempo().tempo
         tabs.forEach { it.applyTo(workspaceState) }
         workspaceState.initializedFromAppDefaults = true
         val updatedDatabase = configurations.usageDatabase().database
         if (previousDatabase != updatedDatabase) {
             ModelUsageDatabase.close()
+        }
+        val updatedTempo = configurations.tempo().tempo
+        if (previousTempo != updatedTempo) {
+            TempoSpanSender.resetBackoff()
         }
         McpService.getInstance(project).reload()
         ChatToolWindowFactory.refreshProviderBars()
