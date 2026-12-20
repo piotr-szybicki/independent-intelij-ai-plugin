@@ -4,8 +4,11 @@ import com.github.piotrszybicki.independentintelijaiplugin.tools.ChatWorkingDire
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ReadAction
-import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.fileEditor.TextEditor
+import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
+import com.intellij.openapi.fileEditor.impl.FileEditorOpenOptions
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.ui.MessageType
@@ -14,6 +17,7 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.search.FilenameIndex
 import com.intellij.psi.search.GlobalSearchScope
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import javax.swing.JComponent
 import javax.swing.event.HyperlinkEvent
@@ -102,6 +106,10 @@ internal object ChatFileLinks {
         app.executeOnPooledThread {
             if (project.isDisposed) return@executeOnPooledThread
             val matches = resolveCandidates(project, target.path)
+            if (matches.size == 1 || (matches.size > 1 && (component == null || !component.isShowing))) {
+                openFileOffEdt(project, matches.first(), target)
+                return@executeOnPooledThread
+            }
             app.invokeLater {
                 if (project.isDisposed) return@invokeLater
                 openMatches(project, matches, target, component)
@@ -129,11 +137,11 @@ internal object ChatFileLinks {
                         .showInCenterOf(anchor)
                 }
 
-            1 -> openAtPosition(project, matches.single(), target)
+            1 -> openAtPositionAsync(project, matches.single(), target)
 
             else -> {
                 if (component == null || !component.isShowing) {
-                    openAtPosition(project, matches.first(), target)
+                    openAtPositionAsync(project, matches.first(), target)
                     return
                 }
                 val basePath = project.basePath?.replace('\\', '/')?.trimEnd('/')
@@ -153,7 +161,7 @@ internal object ChatFileLinks {
                     .setTitle("Choose File")
                     .setItemChosenCallback { chosen ->
                         items.firstOrNull { it.first == chosen }?.second?.let { vf ->
-                            openAtPosition(project, vf, target)
+                            openAtPositionAsync(project, vf, target)
                         }
                     }.createPopup()
                     .showInCenterOf(component)
@@ -161,15 +169,50 @@ internal object ChatFileLinks {
         }
     }
 
-    private fun openAtPosition(
+    private fun openAtPositionAsync(
         project: Project,
         file: VirtualFile,
         target: Target,
     ) {
+        val app = ApplicationManager.getApplication() ?: return
+        app.executeOnPooledThread {
+            openFileOffEdt(project, file, target)
+        }
+    }
+
+    private fun openFileOffEdt(
+        project: Project,
+        file: VirtualFile,
+        target: Target,
+    ) {
+        if (project.isDisposed) return
+        val app = ApplicationManager.getApplication() ?: return
+        val manager = FileEditorManagerEx.getInstanceEx(project)
+        val options =
+            FileEditorOpenOptions()
+                .withRequestFocus(true)
+                .withSelectAsCurrent(true)
+        val composite = runBlocking { manager.openFile(file, options) }
+        val editor =
+            composite.allEditors
+                .filterIsInstance<TextEditor>()
+                .firstOrNull()
+                ?.editor ?: return
+        app.invokeLater {
+            if (project.isDisposed || editor.isDisposed) return@invokeLater
+            navigateEditor(project, file, editor, target)
+        }
+    }
+
+    private fun navigateEditor(
+        project: Project,
+        file: VirtualFile,
+        editor: Editor,
+        target: Target,
+    ) {
         val startLine = ((target.line ?: 1) - 1).coerceAtLeast(0)
         val startColumn = ((target.column ?: 1) - 1).coerceAtLeast(0)
-        val descriptor = OpenFileDescriptor(project, file, startLine, startColumn)
-        val editor = FileEditorManager.getInstance(project).openTextEditor(descriptor, true) ?: return
+        OpenFileDescriptor(project, file, startLine, startColumn).navigateIn(editor)
         val endLineOneBased = target.endLine
         val startLineOneBased = target.line ?: 1
         if (endLineOneBased != null && endLineOneBased >= startLineOneBased) {
