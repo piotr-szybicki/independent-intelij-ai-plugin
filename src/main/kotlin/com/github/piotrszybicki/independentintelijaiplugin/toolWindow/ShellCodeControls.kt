@@ -13,6 +13,7 @@ import javax.swing.Icon
 import javax.swing.JButton
 import javax.swing.JLabel
 import javax.swing.SwingConstants
+import javax.swing.text.Document
 import javax.swing.text.SimpleAttributeSet
 import javax.swing.text.View
 import javax.swing.text.html.HTML
@@ -44,6 +45,12 @@ internal class ShellCodeControls(
             }
         }
 
+    private var cachedDocument: Document? = null
+    private var cachedWidth = -1
+    private var cachedHeight = -1
+    private var cachedTopMargin: Int? = null
+    private var cachedBlocks: Map<Int, Rectangle> = emptyMap()
+
     init {
         pane.layout = null
         badges.filterNotNull().forEach(pane::add)
@@ -52,10 +59,7 @@ internal class ShellCodeControls(
 
     fun layout() {
         if (buttons.isEmpty() || pane.width <= 0) return
-        val root = pane.getUI().getRootView(pane)
-        root.setSize(pane.width.toFloat(), pane.height.toFloat())
-        val blocks = mutableMapOf<Int, Rectangle>()
-        locate(root, Rectangle(0, 0, pane.width, pane.height), blocks)
+        val blocks = resolveBlocks()
         val size = JBUI.scale(24)
         val gap = JBUI.scale(4)
         buttons.forEachIndexed { index, controls ->
@@ -84,6 +88,35 @@ internal class ShellCodeControls(
         }
     }
 
+    private fun resolveBlocks(): Map<Int, Rectangle> {
+        val doc = pane.document
+        if (cachedDocument === doc && cachedWidth == pane.width && cachedHeight == pane.height) {
+            return cachedBlocks
+        }
+        if (cachedDocument !== doc) {
+            cachedTopMargin = null
+        }
+        val root = pane.getUI().getRootView(pane)
+        root.setSize(pane.width.toFloat(), pane.height.toFloat())
+        val blocks = mutableMapOf<Int, Rectangle>()
+        locate(root, Rectangle(0, 0, pane.width, pane.height), blocks)
+        cachedDocument = doc
+        cachedWidth = pane.width
+        cachedHeight = pane.height
+        cachedBlocks = blocks
+        return blocks
+    }
+
+    private fun computeTopMargin(view: View): Int {
+        val sheet = (pane.document as HTMLDocument).styleSheet
+        // The view allocation includes outer margins; its painted box starts inside them.
+        val withoutMargins = SimpleAttributeSet(view.attributes)
+        withoutMargins.addAttributes(sheet.getDeclaration("margin: 0;"))
+        val fullInset = sheet.getBoxPainter(view.attributes).getInset(SwingConstants.TOP, view)
+        val innerInset = sheet.getBoxPainter(withoutMargins).getInset(SwingConstants.TOP, view)
+        return (fullInset - innerInset).toInt()
+    }
+
     private fun locate(
         view: View,
         allocation: Shape,
@@ -95,13 +128,7 @@ internal class ShellCodeControls(
                 ?.toString()
                 .orEmpty()
         if (view.element.name == "pre" && id.startsWith("shell-command-")) {
-            val sheet = (pane.document as HTMLDocument).styleSheet
-            // The view allocation includes outer margins; its painted box starts inside them.
-            val withoutMargins = SimpleAttributeSet(view.attributes)
-            withoutMargins.addAttributes(sheet.getDeclaration("margin: 0;"))
-            val fullInset = sheet.getBoxPainter(view.attributes).getInset(SwingConstants.TOP, view)
-            val innerInset = sheet.getBoxPainter(withoutMargins).getInset(SwingConstants.TOP, view)
-            val topMargin = (fullInset - innerInset).toInt()
+            val topMargin = cachedTopMargin ?: computeTopMargin(view).also { cachedTopMargin = it }
             val border = allocation.bounds.apply { y += topMargin }
             id.removePrefix("shell-command-").toIntOrNull()?.let { blocks.putIfAbsent(it, border) }
             return
