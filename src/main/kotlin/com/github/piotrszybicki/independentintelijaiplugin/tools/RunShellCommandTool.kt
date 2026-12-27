@@ -25,6 +25,7 @@ class RunShellCommandTool(
     private val project: Project,
 ) : AICodingAgentTool {
     companion object {
+        private const val DEFAULT_TIMEOUT_SECONDS = 120
         private const val MAX_TIMEOUT_SECONDS = 600
 
         fun shellDialect(project: Project): String = ShellDialect.forProject(project).displayName
@@ -35,22 +36,12 @@ class RunShellCommandTool(
         val command: String,
     )
 
-    private class ActiveCommand(
-        val command: String,
-        val workDir: File,
-        val pid: Long,
-        val consoleTitle: String,
-        val output: CommandOutputFile,
-        val handler: KillableColoredProcessHandler,
-        val finished: CountDownLatch,
-    )
-
     @Volatile
     private var approvalBroker: ApprovalBroker? = null
 
     @Volatile
     private var streamListener: ShellStreamListener? = null
-    private val activeCommands = ConcurrentHashMap<CommandKey, ActiveCommand>()
+    private val activeCommands = ConcurrentHashMap<CommandKey, ActiveShellCommand>()
 
     override val name = "run_shell_command"
     override val description =
@@ -58,9 +49,12 @@ class RunShellCommandTool(
             "returns its exit code and captured output. The console shows the process-tree root PID " +
             "and keeps the full output after the command ends; the same output is also written to a " +
             "persistent log file. The user can stop the process tree from either the chat or Run " +
-            "console. Do not repeat a command merely because it is taking a while. For the unusual " +
-            "case where a debugger or background process must outlive this call, set timeout_seconds " +
-            "explicitly; an identical command that is still active is reported instead of started twice."
+            "console. Do not repeat a command merely because it is taking a while. Prefer non-interactive " +
+            "flags (-y, --no-input, -m, --no-pager). When timeout_seconds is omitted, waits up to " +
+            "${DEFAULT_TIMEOUT_SECONDS}s. Idle commands (no CPU and no output for " +
+            "${ShellIdleDetector.DEFAULT_IDLE_SECONDS}s) return early without being killed; pass " +
+            "detect_idle=false for servers or watchers that are legitimately idle. An identical command " +
+            "that is still active is reported instead of started twice."
     override val inputSchema: JsonObject = ShellCommandSchema.build(MAX_TIMEOUT_SECONDS)
 
     fun bindApprovalBroker(broker: ApprovalBroker?) {
@@ -89,6 +83,7 @@ class RunShellCommandTool(
             resolveWorkingDir(input.get("working_dir")?.asString)
                 ?: return workingDirError(input.get("working_dir")?.asString)
         val timeoutSeconds = input.get("timeout_seconds")?.asInt?.coerceIn(1, MAX_TIMEOUT_SECONDS)
+        val detectIdle = input.get("detect_idle")?.asBoolean ?: true
 
         val key = CommandKey(normalizedPath(workDir), command)
         activeCommands[key]?.takeIf { !it.handler.isProcessTerminated }?.let { running ->
@@ -118,7 +113,7 @@ class RunShellCommandTool(
         attachProcessListener(key, running, context)
         registerOrDuplicate(key, running)?.let { return it }
 
-        return runAndAwait(key, running, context, timeoutSeconds)
+        return runAndAwait(key, running, context, timeoutSeconds, detectIdle)
     }
 
     private fun resolveWorkingDir(relativeDir: String?): File? {
@@ -173,14 +168,14 @@ class RunShellCommandTool(
         workDir: File,
         output: CommandOutputFile,
         handler: KillableColoredProcessHandler,
-    ): ActiveCommand {
+    ): ActiveShellCommand {
         val pid = handler.process.pid()
-        return ActiveCommand(command, workDir, pid, consoleTitle(pid, command), output, handler, CountDownLatch(1))
+        return ActiveShellCommand(command, workDir, pid, consoleTitle(pid, command), output, handler, CountDownLatch(1))
     }
 
     private fun attachProcessListener(
         key: CommandKey,
-        running: ActiveCommand,
+        running: ActiveShellCommand,
         context: ToolExecutionContext,
     ) {
         running.handler.addProcessListener(
@@ -198,6 +193,7 @@ class RunShellCommandTool(
                 override fun processTerminated(event: ProcessEvent) {
                     running.output.close()
                     activeCommands.remove(key, running)
+                    ActiveShellRegistry.unregister(running)
                     running.finished.countDown()
                     streamListener?.onFinished(context)
                 }
@@ -207,29 +203,36 @@ class RunShellCommandTool(
 
     private fun registerOrDuplicate(
         key: CommandKey,
-        running: ActiveCommand,
+        running: ActiveShellCommand,
     ): String? {
         while (true) {
-            val alreadyRunning = activeCommands.putIfAbsent(key, running) ?: return null
+            val alreadyRunning = activeCommands.putIfAbsent(key, running)
+            if (alreadyRunning == null) {
+                ActiveShellRegistry.register(running)
+                return null
+            }
             if (!alreadyRunning.handler.isProcessTerminated) {
                 running.handler.killProcess()
                 running.output.close()
                 return resultFor(alreadyRunning, completed = false, duplicate = true)
             }
             activeCommands.remove(key, alreadyRunning)
+            ActiveShellRegistry.unregister(alreadyRunning)
         }
     }
 
     private fun runAndAwait(
         key: CommandKey,
-        running: ActiveCommand,
+        running: ActiveShellCommand,
         context: ToolExecutionContext,
         timeoutSeconds: Int?,
+        detectIdle: Boolean,
     ): String {
         try {
             showConsole(running)
         } catch (e: Exception) {
             activeCommands.remove(key, running)
+            ActiveShellRegistry.unregister(running)
             running.handler.killProcess()
             running.output.close()
             streamListener?.onFinished(context)
@@ -242,23 +245,30 @@ class RunShellCommandTool(
             }
         }
 
-        val completed =
+        val effectiveTimeoutSeconds = (timeoutSeconds ?: DEFAULT_TIMEOUT_SECONDS).toLong()
+        val outcome =
             try {
-                if (timeoutSeconds == null) {
-                    running.finished.await()
-                    true
-                } else {
-                    running.finished.await(timeoutSeconds.toLong(), TimeUnit.SECONDS)
-                }
+                ShellIdleDetector.await(
+                    awaitStep = { timeout, unit -> running.finished.await(timeout, unit) },
+                    sampleCpuNanos = { ShellIdleDetector.treeCpuNanos(running.pid) },
+                    sampleOutputSize = { running.output.size() },
+                    sampleOutputTail = { running.output.lastChunk() },
+                    timeoutSeconds = effectiveTimeoutSeconds,
+                    detectIdle = detectIdle,
+                )
             } catch (e: InterruptedException) {
                 stop(running.handler, running.finished)
                 throw e
             }
 
-        return resultFor(running, completed)
+        if (outcome == ShellWaitOutcome.IDLE_PROMPT) {
+            ShellConsolePresenter.activateRunToolWindow(project)
+        }
+
+        return resultFor(running, completed = outcome == ShellWaitOutcome.COMPLETED, outcome = outcome)
     }
 
-    private fun showConsole(command: ActiveCommand) {
+    private fun showConsole(command: ActiveShellCommand) {
         ShellConsolePresenter.showConsole(
             project = project,
             handler = command.handler,
@@ -271,9 +281,10 @@ class RunShellCommandTool(
     }
 
     private fun resultFor(
-        running: ActiveCommand,
+        running: ActiveShellCommand,
         completed: Boolean,
         duplicate: Boolean = false,
+        outcome: ShellWaitOutcome = if (completed) ShellWaitOutcome.COMPLETED else ShellWaitOutcome.TIMED_OUT,
     ): String =
         ShellConsolePresenter.formatResult(
             project = project,
@@ -285,6 +296,7 @@ class RunShellCommandTool(
             exitCode = running.handler.exitCode,
             completed = completed,
             duplicate = duplicate,
+            outcome = outcome,
         )
 
     private fun stop(
@@ -307,7 +319,7 @@ class RunShellCommandTool(
         val broker = approvalBroker ?: return ApprovalDecision.Denied("No approval broker is available.")
         val waitDescription =
             timeoutSeconds?.let { "Returns after ${it}s if it is still running" }
-                ?: "Waits until the command finishes or you stop it"
+                ?: "Returns after ${DEFAULT_TIMEOUT_SECONDS}s if it is still running (or earlier if idle)"
         val id = context.toolUseId.ifBlank { UUID.randomUUID().toString() }
         return broker.requestApproval(
             ApprovalRequest.ShellCommand(

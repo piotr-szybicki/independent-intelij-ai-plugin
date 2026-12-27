@@ -20,14 +20,25 @@ internal class CommandOutputFile private constructor(
             StandardOpenOption.WRITE,
         )
     private var closed = false
+    private var totalChars = 0L
+    private val tail = StringBuilder()
 
     fun append(text: String) {
         synchronized(lock) {
             if (closed) return
             writer.append(text)
             writer.flush()
+            totalChars += text.length
+            tail.append(text)
+            if (tail.length > MAX_TAIL_CHARS) {
+                tail.delete(0, tail.length - MAX_TAIL_CHARS)
+            }
         }
     }
+
+    fun size(): Long = synchronized(lock) { totalChars }
+
+    fun lastChunk(): String = synchronized(lock) { tail.toString() }
 
     fun digest(projectPath: String?): String =
         synchronized(lock) {
@@ -54,6 +65,7 @@ internal class CommandOutputFile private constructor(
 
     companion object {
         private const val BUFFER_SIZE = 8192
+        private const val MAX_TAIL_CHARS = 512
 
         fun create(project: Project): CommandOutputFile {
             val directory =

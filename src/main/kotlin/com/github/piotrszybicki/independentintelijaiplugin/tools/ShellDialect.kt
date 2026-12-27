@@ -19,15 +19,32 @@ internal class ShellDialect private constructor(
     ): GeneralCommandLine {
         val executable = configuredCommand.first()
         val configuredArguments = configuredCommand.drop(1).filterNot(kind::isInteractiveOnly)
+        val env = nonInteractiveEnvFor(kind)
+        val effectiveCommand =
+            if (kind == Kind.WSL && env.isNotEmpty()) {
+                val exports = env.entries.joinToString(" ") { (k, v) -> "$k=${shellQuote(v)}" }
+                "export $exports; $command"
+            } else {
+                command
+            }
         val commandArguments =
             when (kind) {
-                Kind.POWERSHELL -> listOf("-Command", command)
-                Kind.CMD -> listOf("/d", "/s", "/c", command)
-                Kind.POSIX -> listOf("-lc", command)
-                Kind.WSL -> listOf("--exec", "sh", "-lc", command)
+                Kind.POWERSHELL -> listOf("-Command", effectiveCommand)
+                Kind.CMD -> listOf("/d", "/s", "/c", effectiveCommand)
+                Kind.POSIX -> listOf("-lc", effectiveCommand)
+                Kind.WSL -> listOf("--exec", "sh", "-lc", effectiveCommand)
             }
-        return GeneralCommandLine(listOf(executable) + configuredArguments + commandArguments)
-            .withWorkDirectory(workDir)
+        val commandLine =
+            GeneralCommandLine(listOf(executable) + configuredArguments + commandArguments)
+                .withWorkDirectory(workDir)
+        if (kind != Kind.WSL) {
+            val existingEnv = commandLine.parentEnvironment
+            val toAdd = env.filterKeys { it !in existingEnv && System.getenv(it) == null }
+            if (toAdd.isNotEmpty()) {
+                commandLine.withEnvironment(toAdd)
+            }
+        }
+        return commandLine
     }
 
     private enum class Kind(
@@ -49,6 +66,38 @@ internal class ShellDialect private constructor(
     }
 
     companion object {
+        internal val NON_INTERACTIVE_ENV: Map<String, String> =
+            linkedMapOf(
+                "CI" to "true",
+                "GIT_TERMINAL_PROMPT" to "0",
+                "GIT_EDITOR" to "true",
+                "EDITOR" to "true",
+                "VISUAL" to "true",
+                "GIT_PAGER" to "cat",
+                "PAGER" to "cat",
+                "DEBIAN_FRONTEND" to "noninteractive",
+                "PIP_NO_INPUT" to "1",
+                "NPM_CONFIG_YES" to "true",
+            )
+
+        private val WINDOWS_NON_INTERACTIVE_ENV: Map<String, String> =
+            linkedMapOf(
+                "CI" to "true",
+                "GIT_TERMINAL_PROMPT" to "0",
+                "GIT_EDITOR" to "cmd /c exit 0",
+                "DEBIAN_FRONTEND" to "noninteractive",
+                "PIP_NO_INPUT" to "1",
+                "NPM_CONFIG_YES" to "true",
+            )
+
+        private fun nonInteractiveEnvFor(kind: Kind): Map<String, String> =
+            when (kind) {
+                Kind.POWERSHELL, Kind.CMD -> WINDOWS_NON_INTERACTIVE_ENV
+                Kind.POSIX, Kind.WSL -> NON_INTERACTIVE_ENV
+            }
+
+        private fun shellQuote(value: String): String = "'${value.replace("'", "'\"'\"'")}'"
+
         fun forProject(project: Project): ShellDialect {
             val raw =
                 runCatching { TerminalProjectOptionsProvider.getInstance(project).shellPath }
