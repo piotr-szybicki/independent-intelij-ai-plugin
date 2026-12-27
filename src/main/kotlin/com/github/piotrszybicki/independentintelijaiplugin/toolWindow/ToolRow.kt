@@ -201,6 +201,7 @@ internal class ToolRow(
         if (expanded && !detailsLoaded) loadDetails()
         detailPane.isVisible = expanded
         copyButton.isVisible = expanded
+        if (liveConsole != null) liveConsoleContainer.isVisible = expanded
         revalidate()
         repaint()
     }

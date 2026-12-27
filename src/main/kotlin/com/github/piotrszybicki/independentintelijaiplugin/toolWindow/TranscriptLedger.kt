@@ -5,6 +5,7 @@ import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.Approva
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalRequest
 import com.github.piotrszybicki.independentintelijaiplugin.history.StoredRow
 import com.intellij.openapi.project.Project
+import java.util.Locale
 import javax.swing.JComponent
 
 internal class TranscriptLedger(
@@ -189,6 +190,21 @@ internal class TranscriptLedger(
                 ),
             )
         return transcript.addToolCall(requestId, name, summary, details, status, overTokenLimit)
+    }
+
+    fun addClassifierDecision(
+        decision: String,
+        confidence: Double?,
+        details: String = "",
+    ) {
+        val confText = confidence?.let { " (${String.format(Locale.ROOT, "%.2f", it)})" }.orEmpty()
+        transcript.addToolCall(
+            requestId = "",
+            name = "decision_model",
+            summary = "Decision-1.1 → $decision$confText",
+            details = details,
+            status = ChatTranscript.ToolStatus.DONE,
+        )
     }
 
     override fun finishTurn(costSnapshot: TurnCostTracker.Snapshot?) {

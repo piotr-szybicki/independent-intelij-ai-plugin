@@ -8,8 +8,11 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
+import java.awt.Cursor
 import java.awt.FlowLayout
 import java.awt.event.KeyEvent
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import java.util.Locale
 import javax.swing.AbstractAction
 import javax.swing.JButton
@@ -38,28 +41,44 @@ internal class ApprovalRow(
             foreground = ChatColors.muted
             isVisible = false
         }
+    private val header =
+        JBLabel().apply {
+            font = JBFont.small().asBold()
+            foreground = ChatColors.warning
+            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        }
+    private var expanded = true
     private var settled = false
 
     init {
         getAccessibleContext().accessibleName = "Approval required: $title"
         body.setHtml(summaryHtml)
+        updateHeaderText()
+        header.addMouseListener(
+            object : MouseAdapter() {
+                override fun mouseClicked(e: MouseEvent) {
+                    setExpanded(!expanded)
+                }
+            },
+        )
 
         if (onDecision != null && request != null) {
             buildControls(request)
         }
 
+        val headerRow =
+            JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0)).apply {
+                isOpaque = false
+                add(header)
+                add(result)
+            }
+
         val stack =
             JPanel(VerticalLayout(JBUI.scale(8), VerticalLayout.FILL)).apply {
                 isOpaque = false
-                add(
-                    JBLabel("APPROVAL REQUIRED • ${title.uppercase(Locale.ROOT)}").apply {
-                        font = JBFont.small().asBold()
-                        foreground = ChatColors.warning
-                    },
-                )
+                add(headerRow)
                 add(body)
                 add(controls)
-                add(result)
             }
 
         val card =
@@ -181,8 +200,20 @@ internal class ApprovalRow(
         result.text = statusText
         result.isVisible = true
         getAccessibleContext().accessibleDescription = statusText
+        setExpanded(false)
+    }
+
+    private fun setExpanded(value: Boolean) {
+        expanded = value
+        body.isVisible = value
+        updateHeaderText()
         revalidate()
         repaint()
+    }
+
+    private fun updateHeaderText() {
+        val chevron = if (expanded) "▾" else "▸"
+        header.text = "$chevron APPROVAL REQUIRED • ${title.uppercase(Locale.ROOT)}"
     }
 
     override fun applyAvailableWidth(width: Int) {

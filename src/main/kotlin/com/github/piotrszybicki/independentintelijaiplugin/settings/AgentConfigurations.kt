@@ -49,6 +49,11 @@ class AgentConfigurations(
         val error: String?,
     )
 
+    data class LoadedDecisionModel(
+        val decisionModel: DecisionModelConfig,
+        val error: String?,
+    )
+
     val path: Path?
         get() = configuredPath()
 
@@ -125,6 +130,21 @@ class AgentConfigurations(
             WorkspaceConfigurationMerger.importAppDefaults(appState, state)
         }
         return state
+    }
+
+    fun decisionModel(): LoadedDecisionModel {
+        val file = path ?: return LoadedDecisionModel(DecisionModelConfig.OFF, null)
+        if (!Files.exists(file)) return LoadedDecisionModel(DecisionModelConfig.OFF, null)
+        return try {
+            LoadedDecisionModel(DecisionModelConfig.parse(text().orEmpty()), null)
+        } catch (e: AgentConfigurationException) {
+            LoadedDecisionModel(DecisionModelConfig.OFF, "${AgentConfiguration.FILE_NAME} is ${e.message}")
+        } catch (e: Exception) {
+            LoadedDecisionModel(
+                DecisionModelConfig.OFF,
+                "${AgentConfiguration.FILE_NAME} could not be read: ${e.message}",
+            )
+        }
     }
 
     fun usageDatabase(): LoadedDatabase {
