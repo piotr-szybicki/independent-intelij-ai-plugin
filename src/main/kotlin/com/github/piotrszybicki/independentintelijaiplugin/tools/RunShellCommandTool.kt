@@ -6,7 +6,9 @@ import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.Approva
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ApprovalRequest
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ShellStreamListener
 import com.github.piotrszybicki.independentintelijaiplugin.aicodingagent.ToolExecutionContext
+import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.intellij.execution.process.KillableColoredProcessHandler
 import com.intellij.execution.process.ProcessEvent
 import com.intellij.execution.process.ProcessListener
@@ -69,7 +71,7 @@ class RunShellCommandTool(
         streamListener = listener
     }
 
-    fun bindHangClassifier(classifier: ShellHangClassifier?) {
+    internal fun bindHangClassifier(classifier: ShellHangClassifier?) {
         hangClassifier = classifier
     }
 
@@ -254,57 +256,15 @@ class RunShellCommandTool(
         }
 
         val effectiveTimeoutSeconds = (timeoutSeconds ?: DEFAULT_TIMEOUT_SECONDS).toLong()
-        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(effectiveTimeoutSeconds)
-        var waitsUsed = 0
-        var lastOutcome: ShellWaitOutcome
-        var lastClassification: ShellHangClassification? = null
-
-        try {
-            while (true) {
-                val remainingSeconds =
-                    TimeUnit.NANOSECONDS.toSeconds((deadlineNanos - System.nanoTime()).coerceAtLeast(0L))
-                if (remainingSeconds <= 0L) {
-                    lastOutcome = ShellWaitOutcome.TIMED_OUT
-                    break
-                }
-                lastOutcome =
-                    ShellIdleDetector.await(
-                        awaitStep = { timeout, unit -> running.finished.await(timeout, unit) },
-                        sampleCpuNanos = { ShellIdleDetector.treeCpuNanos(running.pid) },
-                        sampleOutputSize = { running.output.size() },
-                        sampleOutputTail = { running.output.lastChunk() },
-                        timeoutSeconds = remainingSeconds,
-                        detectIdle = detectIdle,
-                    )
-                val isIdle =
-                    lastOutcome == ShellWaitOutcome.IDLE_PROMPT || lastOutcome == ShellWaitOutcome.IDLE_GENERIC
-                if (!isIdle) break
-
-                val classification =
-                    hangClassifier?.classify(
-                        ShellHangContext(
-                            command = running.command,
-                            shellDialect = shellDialect(project),
-                            idleSeconds = ShellIdleDetector.DEFAULT_IDLE_SECONDS,
-                            outputTail = running.output.lastChunk(),
-                        ),
-                    )
-                lastClassification = classification
-                if (classification?.decision == ShellHangDecision.WAIT && waitsUsed < MAX_CONSECUTIVE_WAITS) {
-                    waitsUsed++
-                    continue
-                }
-                break
+        val (lastOutcome, lastClassification) =
+            try {
+                awaitWithClassifier(running, context, effectiveTimeoutSeconds, detectIdle)
+            } catch (e: InterruptedException) {
+                stop(running.handler, running.finished)
+                throw e
             }
-        } catch (e: InterruptedException) {
-            stop(running.handler, running.finished)
-            throw e
-        }
 
-        if (lastOutcome == ShellWaitOutcome.IDLE_PROMPT ||
-            lastClassification?.decision == ShellHangDecision.ASK_USER ||
-            lastClassification?.decision == ShellHangDecision.SEND_INPUT
-        ) {
+        if (shouldActivateConsole(lastOutcome, lastClassification)) {
             ShellConsolePresenter.activateRunToolWindow(project)
         }
 
@@ -315,6 +275,85 @@ class RunShellCommandTool(
             hangDecision = lastClassification,
         )
     }
+
+    private fun awaitWithClassifier(
+        running: ActiveShellCommand,
+        context: ToolExecutionContext,
+        timeoutSeconds: Long,
+        detectIdle: Boolean,
+    ): Pair<ShellWaitOutcome, ShellHangClassification?> {
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
+        var waitsUsed = 0
+        var lastOutcome: ShellWaitOutcome
+        var lastClassification: ShellHangClassification? = null
+
+        while (true) {
+            val remainingSeconds =
+                TimeUnit.NANOSECONDS.toSeconds((deadlineNanos - System.nanoTime()).coerceAtLeast(0L))
+            if (remainingSeconds <= 0L) return ShellWaitOutcome.TIMED_OUT to lastClassification
+
+            lastOutcome =
+                ShellIdleDetector.await(
+                    awaitStep = { timeout, unit -> running.finished.await(timeout, unit) },
+                    sampleCpuNanos = { ShellIdleDetector.treeCpuNanos(running.pid) },
+                    sampleOutputSize = { running.output.size() },
+                    sampleOutputTail = { running.output.lastChunk() },
+                    timeoutSeconds = remainingSeconds,
+                    detectIdle = detectIdle,
+                )
+            val isIdle = lastOutcome == ShellWaitOutcome.IDLE_PROMPT || lastOutcome == ShellWaitOutcome.IDLE_GENERIC
+            if (!isIdle) return lastOutcome to lastClassification
+
+            val classification = classifyIdle(running, context)
+            lastClassification = classification
+            when (classification?.decision) {
+                ShellHangDecision.WAIT -> if (waitsUsed++ < MAX_CONSECUTIVE_WAITS) continue
+                ShellHangDecision.KILL -> stop(running.handler, running.finished)
+                else -> Unit
+            }
+            return lastOutcome to lastClassification
+        }
+    }
+
+    private fun classifyIdle(
+        running: ActiveShellCommand,
+        context: ToolExecutionContext,
+    ): ShellHangClassification? =
+        hangClassifier
+            ?.classify(
+                ShellHangContext(
+                    command = running.command,
+                    shellDialect = shellDialect(project),
+                    idleSeconds = ShellIdleDetector.DEFAULT_IDLE_SECONDS,
+                    outputTail = running.output.lastChunk(),
+                ),
+            )?.also {
+                val prettyGson = GsonBuilder().setPrettyPrinting().create()
+
+                fun prettyJson(raw: String): String =
+                    runCatching { prettyGson.toJson(JsonParser.parseString(raw)) }.getOrDefault(raw)
+                val details =
+                    buildString {
+                        it.requestBody?.let { req ->
+                            appendLine("Input:")
+                            appendLine(prettyJson(req))
+                            appendLine()
+                        }
+                        it.responseBody?.let { res ->
+                            appendLine("Output:")
+                            append(prettyJson(res))
+                        }
+                    }.trim()
+                streamListener?.onClassifierDecision(context, it.decision.name, it.confidence, details)
+            }
+
+    private fun shouldActivateConsole(
+        outcome: ShellWaitOutcome,
+        classification: ShellHangClassification?,
+    ): Boolean =
+        outcome == ShellWaitOutcome.IDLE_PROMPT ||
+            classification?.decision == ShellHangDecision.ASK_USER ||
+            classification?.decision == ShellHangDecision.SEND_INPUT
 
     private fun showConsole(command: ActiveShellCommand) {
         ShellConsolePresenter.showConsole(

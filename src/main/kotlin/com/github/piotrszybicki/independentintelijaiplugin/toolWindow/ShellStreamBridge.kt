@@ -9,6 +9,7 @@ internal class ShellStreamBridge(
     private val project: Project,
     private val currentChatId: () -> String,
     private val activeRunningTool: () -> ChatTranscript.RunningTool?,
+    private val onDecision: (String, Double?, String) -> Unit = { _, _, _ -> },
 ) : ShellStreamListener {
     private var activeHandle: LiveConsoleHandle? = null
 
@@ -40,6 +41,19 @@ internal class ShellStreamBridge(
             if (currentChatId() == context.conversationId) {
                 activeHandle?.finish()
                 activeHandle = null
+            }
+        }, project.disposed)
+    }
+
+    override fun onClassifierDecision(
+        context: ToolExecutionContext,
+        decision: String,
+        confidence: Double?,
+        details: String,
+    ) {
+        ApplicationManager.getApplication().invokeLater({
+            if (currentChatId() == context.conversationId) {
+                onDecision(decision, confidence, details)
             }
         }, project.disposed)
     }

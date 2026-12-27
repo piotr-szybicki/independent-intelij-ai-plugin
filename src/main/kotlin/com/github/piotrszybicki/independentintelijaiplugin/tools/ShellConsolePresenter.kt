@@ -9,6 +9,7 @@ import com.intellij.openapi.wm.ToolWindowId
 import com.intellij.openapi.wm.ToolWindowManager
 import java.io.File
 import java.nio.file.Path
+import java.util.Locale
 
 internal object ShellConsolePresenter {
     fun consoleTitle(
@@ -87,51 +88,62 @@ internal object ShellConsolePresenter {
             append("(in ${workDir.path}, IDE Run console \"$consoleTitle\")\n")
             append("PID (process-tree root): $pid\n")
             append("Full log: ${output.path}\n")
-            when {
-                duplicate -> {
-                    append("Status: still running; the existing process was returned instead of starting it again.\n")
-                }
-                outcome == ShellWaitOutcome.COMPLETED -> {
-                    append("Exit code: ${exitCode ?: "unknown"}\n")
-                }
-                hangDecision != null -> {
-                    val confidenceText =
-                        hangDecision.confidence?.let { " (confidence: ${"%.2f".format(it)})" }.orEmpty()
-                    val lastLine = ShellIdleDetector.extractLastNonEmptyLine(output.lastChunk())
-                    append(
-                        "Status: still running, idle for ${idleSeconds}s. " +
-                            "Classifier decision: ${hangDecision.decision}$confidenceText. " +
-                            "Last line: \"$lastLine\". " +
-                            "Action required: act on PID $pid accordingly (send_shell_input, " +
-                            "re-run non-interactively, wait, or ask the user whether to stop it).\n",
-                    )
-                }
-                outcome == ShellWaitOutcome.IDLE_PROMPT -> {
-                    val lastLine = ShellIdleDetector.extractLastNonEmptyLine(output.lastChunk())
-                    append(
-                        "Status: still running, appears to be WAITING FOR INPUT. " +
-                            "Last line: \"$lastLine\". " +
-                            "Action required: decide how to handle PID $pid now — " +
-                            "provide input with send_shell_input if you know the answer, " +
-                            "re-run non-interactively (e.g. -y, --no-input, -m), " +
-                            "wait if it is still expected to progress, " +
-                            "or ask the user what to do (including whether to stop it).\n",
-                    )
-                }
-                outcome == ShellWaitOutcome.IDLE_GENERIC -> {
-                    append(
-                        "Status: still running but idle for ${idleSeconds}s (no CPU, no output). " +
-                            "It may be waiting for input, the network, or a lock. " +
-                            "Action required: decide how to handle PID $pid — wait if it is expected to take " +
-                            "time, provide input with send_shell_input if appropriate, or ask the user whether " +
-                            "to wait or stop it.\n",
-                    )
-                }
-                else -> {
-                    append("Status: still running after the requested timeout. Do not rerun it.\n")
-                }
-            }
+            append(formatStatusLine(pid, output, exitCode, duplicate, outcome, idleSeconds, hangDecision))
             if (body.isBlank()) append("\n(no output yet)") else append("\n$body")
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun formatStatusLine(
+        pid: Long,
+        output: CommandOutputFile,
+        exitCode: Int?,
+        duplicate: Boolean,
+        outcome: ShellWaitOutcome,
+        idleSeconds: Long,
+        hangDecision: ShellHangClassification?,
+    ): String {
+        val lastLine = ShellIdleDetector.extractLastNonEmptyLine(output.lastChunk())
+        val confidenceText =
+            hangDecision?.confidence?.let { " (confidence: ${String.format(Locale.ROOT, "%.2f", it)})" }.orEmpty()
+        return when {
+            duplicate -> {
+                "Status: still running; the existing process was returned instead of starting it again.\n"
+            }
+            outcome == ShellWaitOutcome.COMPLETED -> {
+                "Exit code: ${exitCode ?: "unknown"}\n"
+            }
+            hangDecision?.decision == ShellHangDecision.KILL -> {
+                "Status: stopped automatically after being idle for ${idleSeconds}s. " +
+                    "Classifier decision: KILL$confidenceText. " +
+                    "Last line: \"$lastLine\". Exit code: ${exitCode ?: "unknown"}.\n"
+            }
+            hangDecision != null -> {
+                "Status: still running, idle for ${idleSeconds}s. " +
+                    "Classifier decision: ${hangDecision.decision}$confidenceText. " +
+                    "Last line: \"$lastLine\". " +
+                    "Action required: act on PID $pid accordingly (send_shell_input, " +
+                    "re-run non-interactively, wait, or ask the user whether to stop it).\n"
+            }
+            outcome == ShellWaitOutcome.IDLE_PROMPT -> {
+                "Status: still running, appears to be WAITING FOR INPUT. " +
+                    "Last line: \"$lastLine\". " +
+                    "Action required: decide how to handle PID $pid now — " +
+                    "provide input with send_shell_input if you know the answer, " +
+                    "re-run non-interactively (e.g. -y, --no-input, -m), " +
+                    "wait if it is still expected to progress, " +
+                    "or ask the user what to do (including whether to stop it).\n"
+            }
+            outcome == ShellWaitOutcome.IDLE_GENERIC -> {
+                "Status: still running but idle for ${idleSeconds}s (no CPU, no output). " +
+                    "It may be waiting for input, the network, or a lock. " +
+                    "Action required: decide how to handle PID $pid — wait if it is expected to take " +
+                    "time, provide input with send_shell_input if appropriate, or ask the user whether " +
+                    "to wait or stop it.\n"
+            }
+            else -> {
+                "Status: still running after the requested timeout. Do not rerun it.\n"
+            }
         }
     }
 }

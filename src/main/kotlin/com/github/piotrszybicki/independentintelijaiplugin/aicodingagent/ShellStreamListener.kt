@@ -13,4 +13,11 @@ interface ShellStreamListener {
     )
 
     fun onFinished(context: ToolExecutionContext)
+
+    fun onClassifierDecision(
+        context: ToolExecutionContext,
+        decision: String,
+        confidence: Double?,
+        details: String = "",
+    ) = Unit
 }

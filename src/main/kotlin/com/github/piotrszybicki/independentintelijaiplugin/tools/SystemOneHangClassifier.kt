@@ -9,22 +9,6 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 
-internal data class ShellHangContext(
-    val command: String,
-    val shellDialect: String,
-    val idleSeconds: Long,
-    val outputTail: String,
-)
-
-internal data class ShellHangClassification(
-    val decision: ShellHangDecision,
-    val confidence: Double? = null,
-)
-
-internal fun interface ShellHangClassifier {
-    fun classify(context: ShellHangContext): ShellHangClassification?
-}
-
 internal class SystemOneHangClassifier(
     private val endpoint: String,
     private val apiKey: String,
@@ -35,20 +19,24 @@ internal class SystemOneHangClassifier(
     override fun classify(context: ShellHangContext): ShellHangClassification? {
         if (endpoint.isBlank() || apiKey.isBlank()) return null
         return try {
+            val requestBody = buildRequestBody(context, model)
             val request =
                 HttpRequest
                     .newBuilder(URI.create(endpoint.trim()))
                     .timeout(timeout)
                     .header("Content-Type", "application/json")
                     .header("api-key", apiKey.trim())
-                    .POST(HttpRequest.BodyPublishers.ofString(buildRequestBody(context, model)))
+                    .POST(HttpRequest.BodyPublishers.ofString(requestBody))
                     .build()
             val response = client.send(request, HttpResponse.BodyHandlers.ofString())
             if (response.statusCode() !in 200..299) {
                 log.warn("Decision classifier returned HTTP ${response.statusCode()}")
                 return null
             }
-            parseResponse(response.body())
+            parseResponse(response.body())?.copy(
+                requestBody = requestBody,
+                responseBody = response.body(),
+            )
         } catch (e: Exception) {
             log.warn("Decision classifier request failed: ${e.message}")
             null
@@ -96,11 +84,13 @@ internal class SystemOneHangClassifier(
                     )
                     addProperty(
                         "kill",
-                        "The command is stuck on an unintended editor, pager, or infinite hang and should be stopped.",
+                        "The command is stuck on an unintended editor, pager, or infinite hang " +
+                            "and should be stopped.",
                     )
                     addProperty(
                         "ask_user",
-                        "Ambiguous situation, password/credential prompt, or destructive confirmation needing the user.",
+                        "Ambiguous situation, password/credential prompt, or destructive " +
+                            "confirmation needing the user.",
                     )
                 }
 

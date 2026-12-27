@@ -265,6 +265,9 @@ internal class ChatPanel(
                 project = project,
                 currentChatId = { session.id },
                 activeRunningTool = { ledger.activeRunningTool },
+                onDecision = { decision, confidence, details ->
+                    ledger.addClassifierDecision(decision, confidence, details)
+                },
             ),
         )
         runActionTool?.bindApprovalBroker(turnCoordinator.approvalBroker)
