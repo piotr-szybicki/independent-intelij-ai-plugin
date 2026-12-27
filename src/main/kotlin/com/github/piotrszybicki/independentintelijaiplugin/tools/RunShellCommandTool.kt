@@ -27,6 +27,7 @@ class RunShellCommandTool(
     companion object {
         private const val DEFAULT_TIMEOUT_SECONDS = 120
         private const val MAX_TIMEOUT_SECONDS = 600
+        private const val MAX_CONSECUTIVE_WAITS = 2
 
         fun shellDialect(project: Project): String = ShellDialect.forProject(project).displayName
     }
@@ -41,6 +42,9 @@ class RunShellCommandTool(
 
     @Volatile
     private var streamListener: ShellStreamListener? = null
+
+    @Volatile
+    private var hangClassifier: ShellHangClassifier? = null
     private val activeCommands = ConcurrentHashMap<CommandKey, ActiveShellCommand>()
 
     override val name = "run_shell_command"
@@ -63,6 +67,10 @@ class RunShellCommandTool(
 
     fun bindStreamListener(listener: ShellStreamListener?) {
         streamListener = listener
+    }
+
+    fun bindHangClassifier(classifier: ShellHangClassifier?) {
+        hangClassifier = classifier
     }
 
     override fun execute(input: JsonObject): String = execute(input, ToolExecutionContext("", "", ""))
@@ -246,26 +254,66 @@ class RunShellCommandTool(
         }
 
         val effectiveTimeoutSeconds = (timeoutSeconds ?: DEFAULT_TIMEOUT_SECONDS).toLong()
-        val outcome =
-            try {
-                ShellIdleDetector.await(
-                    awaitStep = { timeout, unit -> running.finished.await(timeout, unit) },
-                    sampleCpuNanos = { ShellIdleDetector.treeCpuNanos(running.pid) },
-                    sampleOutputSize = { running.output.size() },
-                    sampleOutputTail = { running.output.lastChunk() },
-                    timeoutSeconds = effectiveTimeoutSeconds,
-                    detectIdle = detectIdle,
-                )
-            } catch (e: InterruptedException) {
-                stop(running.handler, running.finished)
-                throw e
-            }
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(effectiveTimeoutSeconds)
+        var waitsUsed = 0
+        var lastOutcome: ShellWaitOutcome
+        var lastClassification: ShellHangClassification? = null
 
-        if (outcome == ShellWaitOutcome.IDLE_PROMPT) {
+        try {
+            while (true) {
+                val remainingSeconds =
+                    TimeUnit.NANOSECONDS.toSeconds((deadlineNanos - System.nanoTime()).coerceAtLeast(0L))
+                if (remainingSeconds <= 0L) {
+                    lastOutcome = ShellWaitOutcome.TIMED_OUT
+                    break
+                }
+                lastOutcome =
+                    ShellIdleDetector.await(
+                        awaitStep = { timeout, unit -> running.finished.await(timeout, unit) },
+                        sampleCpuNanos = { ShellIdleDetector.treeCpuNanos(running.pid) },
+                        sampleOutputSize = { running.output.size() },
+                        sampleOutputTail = { running.output.lastChunk() },
+                        timeoutSeconds = remainingSeconds,
+                        detectIdle = detectIdle,
+                    )
+                val isIdle =
+                    lastOutcome == ShellWaitOutcome.IDLE_PROMPT || lastOutcome == ShellWaitOutcome.IDLE_GENERIC
+                if (!isIdle) break
+
+                val classification =
+                    hangClassifier?.classify(
+                        ShellHangContext(
+                            command = running.command,
+                            shellDialect = shellDialect(project),
+                            idleSeconds = ShellIdleDetector.DEFAULT_IDLE_SECONDS,
+                            outputTail = running.output.lastChunk(),
+                        ),
+                    )
+                lastClassification = classification
+                if (classification?.decision == ShellHangDecision.WAIT && waitsUsed < MAX_CONSECUTIVE_WAITS) {
+                    waitsUsed++
+                    continue
+                }
+                break
+            }
+        } catch (e: InterruptedException) {
+            stop(running.handler, running.finished)
+            throw e
+        }
+
+        if (lastOutcome == ShellWaitOutcome.IDLE_PROMPT ||
+            lastClassification?.decision == ShellHangDecision.ASK_USER ||
+            lastClassification?.decision == ShellHangDecision.SEND_INPUT
+        ) {
             ShellConsolePresenter.activateRunToolWindow(project)
         }
 
-        return resultFor(running, completed = outcome == ShellWaitOutcome.COMPLETED, outcome = outcome)
+        return resultFor(
+            running = running,
+            completed = lastOutcome == ShellWaitOutcome.COMPLETED,
+            outcome = lastOutcome,
+            hangDecision = lastClassification,
+        )
     }
 
     private fun showConsole(command: ActiveShellCommand) {
@@ -285,6 +333,7 @@ class RunShellCommandTool(
         completed: Boolean,
         duplicate: Boolean = false,
         outcome: ShellWaitOutcome = if (completed) ShellWaitOutcome.COMPLETED else ShellWaitOutcome.TIMED_OUT,
+        hangDecision: ShellHangClassification? = null,
     ): String =
         ShellConsolePresenter.formatResult(
             project = project,
@@ -297,6 +346,7 @@ class RunShellCommandTool(
             completed = completed,
             duplicate = duplicate,
             outcome = outcome,
+            hangDecision = hangDecision,
         )
 
     private fun stop(

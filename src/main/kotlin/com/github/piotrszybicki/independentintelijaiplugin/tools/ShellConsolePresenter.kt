@@ -77,6 +77,7 @@ internal object ShellConsolePresenter {
         duplicate: Boolean = false,
         outcome: ShellWaitOutcome = if (completed) ShellWaitOutcome.COMPLETED else ShellWaitOutcome.TIMED_OUT,
         idleSeconds: Long = ShellIdleDetector.DEFAULT_IDLE_SECONDS,
+        hangDecision: ShellHangClassification? = null,
     ): String {
         val body =
             runCatching { output.digest(ChatWorkingDirectory.path(project)) }
@@ -92,6 +93,18 @@ internal object ShellConsolePresenter {
                 }
                 outcome == ShellWaitOutcome.COMPLETED -> {
                     append("Exit code: ${exitCode ?: "unknown"}\n")
+                }
+                hangDecision != null -> {
+                    val confidenceText =
+                        hangDecision.confidence?.let { " (confidence: ${"%.2f".format(it)})" }.orEmpty()
+                    val lastLine = ShellIdleDetector.extractLastNonEmptyLine(output.lastChunk())
+                    append(
+                        "Status: still running, idle for ${idleSeconds}s. " +
+                            "Classifier decision: ${hangDecision.decision}$confidenceText. " +
+                            "Last line: \"$lastLine\". " +
+                            "Action required: act on PID $pid accordingly (send_shell_input, " +
+                            "re-run non-interactively, wait, or ask the user whether to stop it).\n",
+                    )
                 }
                 outcome == ShellWaitOutcome.IDLE_PROMPT -> {
                     val lastLine = ShellIdleDetector.extractLastNonEmptyLine(output.lastChunk())

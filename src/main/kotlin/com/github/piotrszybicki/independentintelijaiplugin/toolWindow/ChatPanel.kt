@@ -20,6 +20,7 @@ import com.github.piotrszybicki.independentintelijaiplugin.tools.RunActionTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.RunShellCommandTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.SendShellInputTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.SummarizeTool
+import com.github.piotrszybicki.independentintelijaiplugin.tools.SystemOneHangClassifier
 import com.github.piotrszybicki.independentintelijaiplugin.tools.ToolCatalog
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
@@ -246,6 +247,18 @@ internal class ChatPanel(
 
     init {
         shellTool?.bindApprovalBroker(turnCoordinator.approvalBroker)
+        val decisionModelConfig = AgentConfigurations.getInstance(project).decisionModel().decisionModel
+        shellTool?.bindHangClassifier(
+            if (decisionModelConfig.isConfigured) {
+                SystemOneHangClassifier(
+                    endpoint = decisionModelConfig.url,
+                    apiKey = decisionModelConfig.resolvedToken(),
+                    model = decisionModelConfig.model,
+                )
+            } else {
+                null
+            },
+        )
         sendShellInputTool?.bindApprovalBroker(turnCoordinator.approvalBroker)
         shellTool?.bindStreamListener(
             ShellStreamBridge(
