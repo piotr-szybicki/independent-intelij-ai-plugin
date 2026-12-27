@@ -30,6 +30,7 @@ internal class HtmlTextPane(
 ) : JEditorPane("text/html", "") {
     private var initialized = false
     private var fixedWidth = -1
+    private var cachedContentMinimumWidth = -1
     private var lastHtml: String? = null
     private var htmlProvider: (() -> String)? = null
     private var colorListenerDisposable: Disposable? = null
@@ -93,6 +94,7 @@ internal class HtmlTextPane(
         editorKit = kit
         font = JBFont.label()
         foreground = ChatColors.foreground
+        cachedContentMinimumWidth = -1
         if (updatedHtml != null) {
             text = "<html><body>$updatedHtml</body></html>"
         }
@@ -136,6 +138,7 @@ internal class HtmlTextPane(
     fun setHtml(html: String) {
         htmlProvider = null
         lastHtml = html
+        cachedContentMinimumWidth = -1
         text = "<html><body>$html</body></html>"
         reflow()
     }
@@ -147,6 +150,7 @@ internal class HtmlTextPane(
         htmlProvider = provider
         val resolved = initialHtml ?: provider()
         lastHtml = resolved
+        cachedContentMinimumWidth = -1
         text = "<html><body>$resolved</body></html>"
         reflow()
     }
@@ -175,9 +179,14 @@ internal class HtmlTextPane(
             super.getScrollableTracksViewportWidth()
         }
 
-    private fun contentMinimumWidth(): Int =
-        kotlin.math.ceil(getUI().getRootView(this).getMinimumSpan(View.X_AXIS).toDouble()).toInt() +
-            insets.left + insets.right
+    private fun contentMinimumWidth(): Int {
+        if (cachedContentMinimumWidth >= 0) return cachedContentMinimumWidth
+        val measured =
+            kotlin.math.ceil(getUI().getRootView(this).getMinimumSpan(View.X_AXIS).toDouble()).toInt() +
+                insets.left + insets.right
+        cachedContentMinimumWidth = measured
+        return measured
+    }
 
     override fun getMinimumSize(): Dimension =
         if (fixedWidth > 0) {
