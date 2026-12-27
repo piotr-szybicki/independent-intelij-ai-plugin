@@ -210,6 +210,7 @@ internal class ApprovalRow(
             val mutedHex = ChatColors.hex(ChatColors.muted)
             return when (request) {
                 is ApprovalRequest.ShellCommand -> formatShellSummary(request, codeBg, mutedHex)
+                is ApprovalRequest.ShellInput -> formatShellInputSummary(request, codeBg, mutedHex)
                 is ApprovalRequest.McpTool -> formatMcpSummary(request, codeBg, mutedHex)
                 is ApprovalRequest.IdeAction -> formatIdeActionSummary(request, mutedHex)
                 is ApprovalRequest.LibrarySources -> formatLibrarySourcesSummary(request, mutedHex)
@@ -231,6 +232,25 @@ internal class ApprovalRow(
                 append(" &middot; Shell: ${escape(request.shellDialect)}")
                 append("<br>${escape(request.waitDescription)}")
                 append("<br>Runs with your account's permissions and is not limited to the project.")
+                append("</div>")
+            }
+
+        private fun formatShellInputSummary(
+            request: ApprovalRequest.ShellInput,
+            codeBg: String,
+            mutedHex: String,
+        ): String =
+            buildString {
+                val displayed = if (request.isPasswordPrompt) "********" else request.text
+                append("<div>Send input to PID <b>${request.pid}</b>:</div>")
+                append("<pre style=\"background:$codeBg;padding:6px;margin:4px 0;\">")
+                append(escape(displayed))
+                append("</pre>")
+                append("<div style=\"color:$mutedHex;font-size:90%;\">")
+                append("Command: <code>${escape(request.command)}</code>")
+                if (request.isPasswordPrompt) {
+                    append("<br>Input is masked because the prompt looks like a password request.")
+                }
                 append("</div>")
             }
 
@@ -303,6 +323,7 @@ internal class ApprovalRow(
 
         private fun approveLabel(request: ApprovalRequest): String =
             when (request) {
+                is ApprovalRequest.ShellInput -> "Send"
                 is ApprovalRequest.LibrarySources -> "Download"
                 is ApprovalRequest.ToolCallLimit -> "Keep Going"
                 else -> "Run"
@@ -316,6 +337,7 @@ internal class ApprovalRow(
 
         private fun supportsDenyMessage(request: ApprovalRequest): Boolean =
             request is ApprovalRequest.ShellCommand ||
+                request is ApprovalRequest.ShellInput ||
                 request is ApprovalRequest.McpTool ||
                 request is ApprovalRequest.IdeAction ||
                 request is ApprovalRequest.LibrarySources

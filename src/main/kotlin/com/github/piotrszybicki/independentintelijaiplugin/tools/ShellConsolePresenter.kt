@@ -5,6 +5,8 @@ import com.intellij.execution.process.KillableColoredProcessHandler
 import com.intellij.execution.process.ProcessOutputType
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.wm.ToolWindowId
+import com.intellij.openapi.wm.ToolWindowManager
 import java.io.File
 import java.nio.file.Path
 
@@ -54,6 +56,14 @@ internal object ShellConsolePresenter {
         }
     }
 
+    fun activateRunToolWindow(project: Project) {
+        ApplicationManager.getApplication().invokeLater {
+            if (!project.isDisposed) {
+                ToolWindowManager.getInstance(project).getToolWindow(ToolWindowId.RUN)?.activate(null)
+            }
+        }
+    }
+
     @Suppress("LongParameterList")
     fun formatResult(
         project: Project,
@@ -65,6 +75,8 @@ internal object ShellConsolePresenter {
         exitCode: Int?,
         completed: Boolean,
         duplicate: Boolean = false,
+        outcome: ShellWaitOutcome = if (completed) ShellWaitOutcome.COMPLETED else ShellWaitOutcome.TIMED_OUT,
+        idleSeconds: Long = ShellIdleDetector.DEFAULT_IDLE_SECONDS,
     ): String {
         val body =
             runCatching { output.digest(ChatWorkingDirectory.path(project)) }
@@ -78,8 +90,29 @@ internal object ShellConsolePresenter {
                 duplicate -> {
                     append("Status: still running; the existing process was returned instead of starting it again.\n")
                 }
-                completed -> {
+                outcome == ShellWaitOutcome.COMPLETED -> {
                     append("Exit code: ${exitCode ?: "unknown"}\n")
+                }
+                outcome == ShellWaitOutcome.IDLE_PROMPT -> {
+                    val lastLine = ShellIdleDetector.extractLastNonEmptyLine(output.lastChunk())
+                    append(
+                        "Status: still running, appears to be WAITING FOR INPUT. " +
+                            "Last line: \"$lastLine\". " +
+                            "Action required: decide how to handle PID $pid now — " +
+                            "provide input with send_shell_input if you know the answer, " +
+                            "re-run non-interactively (e.g. -y, --no-input, -m), " +
+                            "wait if it is still expected to progress, " +
+                            "or ask the user what to do (including whether to stop it).\n",
+                    )
+                }
+                outcome == ShellWaitOutcome.IDLE_GENERIC -> {
+                    append(
+                        "Status: still running but idle for ${idleSeconds}s (no CPU, no output). " +
+                            "It may be waiting for input, the network, or a lock. " +
+                            "Action required: decide how to handle PID $pid — wait if it is expected to take " +
+                            "time, provide input with send_shell_input if appropriate, or ask the user whether " +
+                            "to wait or stop it.\n",
+                    )
                 }
                 else -> {
                     append("Status: still running after the requested timeout. Do not rerun it.\n")

@@ -18,6 +18,7 @@ import com.github.piotrszybicki.independentintelijaiplugin.tools.AskTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.AttachLibrarySourcesTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.RunActionTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.RunShellCommandTool
+import com.github.piotrszybicki.independentintelijaiplugin.tools.SendShellInputTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.SummarizeTool
 import com.github.piotrszybicki.independentintelijaiplugin.tools.ToolCatalog
 import com.intellij.openapi.Disposable
@@ -35,6 +36,7 @@ internal class ChatPanel(
     private val mcp by lazy { McpService.getInstance(project) }
     private val builtInTools = ToolCatalog.buildAll(project)
     private val shellTool = builtInTools.filterIsInstance<RunShellCommandTool>().firstOrNull()
+    private val sendShellInputTool = builtInTools.filterIsInstance<SendShellInputTool>().firstOrNull()
     private val runActionTool = builtInTools.filterIsInstance<RunActionTool>().firstOrNull()
     private val attachLibrarySourcesTool = builtInTools.filterIsInstance<AttachLibrarySourcesTool>().firstOrNull()
     private val summarizeTool = builtInTools.filterIsInstance<SummarizeTool>().firstOrNull()
@@ -244,6 +246,7 @@ internal class ChatPanel(
 
     init {
         shellTool?.bindApprovalBroker(turnCoordinator.approvalBroker)
+        sendShellInputTool?.bindApprovalBroker(turnCoordinator.approvalBroker)
         shellTool?.bindStreamListener(
             ShellStreamBridge(
                 project = project,

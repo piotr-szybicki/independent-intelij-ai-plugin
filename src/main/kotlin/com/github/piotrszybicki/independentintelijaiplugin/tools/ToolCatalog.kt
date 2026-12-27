@@ -43,6 +43,7 @@ object ToolCatalog {
             Entry("safe_delete", ToolCategory.EDIT, false, ::SafeDeleteTool),
             Entry("run_action", ToolCategory.RUN, false, ::RunActionTool),
             Entry("run_shell_command", ToolCategory.RUN, false, ::RunShellCommandTool),
+            Entry("send_shell_input", ToolCategory.RUN, false, ::SendShellInputTool),
             Entry("toggle_breakpoint", ToolCategory.DEBUG, false, ::ToggleBreakpointTool),
             Entry("start_debug_configuration", ToolCategory.DEBUG, false, ::StartDebugConfigurationTool),
             Entry("await_breakpoint", ToolCategory.DEBUG, false, ::AwaitBreakpointTool),
