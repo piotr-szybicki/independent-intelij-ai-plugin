@@ -29,7 +29,7 @@ class ChatFileLinksTest : BasePlatformTestCase() {
         val vf = myFixture.addFileToProject("auth/create_token.py", lines).virtualFile
 
         val row = AssistantRow("Token creation has an error — `create_token.py:20`", project = project)
-        val scroll = row.components.single() as JScrollPane
+        val scroll = (row.components.single() as java.awt.Container).components.single() as JScrollPane
         val body = scroll.viewport.view as HtmlTextPane
         val href = extractHrefAt(body, "create_token.py:20")
 
@@ -47,7 +47,7 @@ class ChatFileLinksTest : BasePlatformTestCase() {
         myFixture.addFileToProject("pkg/Demo.java", content)
 
         val row = AssistantRow("Check `pkg/Demo.java:3:9`", project = project)
-        val scroll = row.components.single() as JScrollPane
+        val scroll = (row.components.single() as java.awt.Container).components.single() as JScrollPane
         val body = scroll.viewport.view as HtmlTextPane
         val href = extractHrefAt(body, "pkg/Demo.java:3:9")
 
@@ -68,7 +68,7 @@ class ChatFileLinksTest : BasePlatformTestCase() {
         assertTrue(plainHtml.contains(">authorize_tool.py:16</a>"))
 
         val row = AssistantRow("Check `create_token.py:8–10`", project = project)
-        val scroll = row.components.single() as JScrollPane
+        val scroll = (row.components.single() as java.awt.Container).components.single() as JScrollPane
         val body = scroll.viewport.view as HtmlTextPane
         val href = extractHrefAt(body, "create_token.py:8–10")
 

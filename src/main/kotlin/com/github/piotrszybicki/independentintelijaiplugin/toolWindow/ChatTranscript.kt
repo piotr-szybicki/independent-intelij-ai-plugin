@@ -86,6 +86,8 @@ internal class ChatTranscript(
             pid: Long,
             onStop: () -> Unit,
         ): LiveConsoleHandle
+
+        fun attachApproval(panel: JComponent) = Unit
     }
 
     fun addRestoreCheckpoint(onRestore: () -> Unit) {

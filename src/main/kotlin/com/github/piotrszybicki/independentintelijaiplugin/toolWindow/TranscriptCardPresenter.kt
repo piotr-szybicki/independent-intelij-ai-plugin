@@ -42,44 +42,62 @@ internal object TranscriptCardPresenter {
         entries: MutableList<TranscriptLedger.Entry>,
         request: ApprovalRequest,
         onDecision: (ApprovalDecision) -> Unit,
+        runningTool: ChatTranscript.RunningTool? = null,
     ): TranscriptInteractiveCards.ApprovalHandle {
         val summaryHtml = ApprovalRow.formatSummaryHtml(request)
+        val embedded =
+            (request is ApprovalRequest.ShellCommand || request is ApprovalRequest.ShellInput) &&
+                runningTool != null
         val entry =
-            TranscriptLedger.Entry(
-                StoredRow(
-                    StoredRow.APPROVAL,
-                    name = request.title,
-                    text = request.toolName,
-                    details = summaryHtml,
-                ),
-            )
-        entries += entry
-        val approvalRow =
-            transcript.addApproval(
-                request = request,
-                title = request.title,
-                summaryHtml = summaryHtml,
-                onDecision = { decision ->
-                    if (entry in entries) {
-                        val statusTag =
-                            when (decision) {
-                                is ApprovalDecision.Approved -> "approved"
-                                is ApprovalDecision.Denied -> "denied"
-                                ApprovalDecision.Cancelled -> StoredRow.CANCELLED
-                            }
-                        entry.row =
-                            entry.row.copy(
-                                summary = ApprovalRow.formatDecision(decision),
-                                status = statusTag,
-                            )
+            if (embedded) {
+                null
+            } else {
+                TranscriptLedger
+                    .Entry(
+                        StoredRow(
+                            StoredRow.APPROVAL,
+                            name = request.title,
+                            text = request.toolName,
+                            details = summaryHtml,
+                        ),
+                    ).also { entries += it }
+            }
+        val handleDecision: (ApprovalDecision) -> Unit = { decision ->
+            if (entry != null && entry in entries) {
+                val statusTag =
+                    when (decision) {
+                        is ApprovalDecision.Approved -> "approved"
+                        is ApprovalDecision.Denied -> "denied"
+                        ApprovalDecision.Cancelled -> StoredRow.CANCELLED
                     }
-                    onDecision(decision)
-                },
-            )
+                entry.row =
+                    entry.row.copy(
+                        summary = ApprovalRow.formatDecision(decision),
+                        status = statusTag,
+                    )
+            }
+            onDecision(decision)
+        }
+        val approvalRow =
+            if (embedded) {
+                ApprovalRow(
+                    request = request,
+                    title = request.title,
+                    summaryHtml = summaryHtml,
+                    onDecision = handleDecision,
+                ).also { runningTool.attachApproval(it) }
+            } else {
+                transcript.addApproval(
+                    request = request,
+                    title = request.title,
+                    summaryHtml = summaryHtml,
+                    onDecision = handleDecision,
+                )
+            }
         return object : TranscriptInteractiveCards.ApprovalHandle {
             override fun settle(statusText: String) {
                 approvalRow.settle(statusText)
-                if (entry in entries) {
+                if (entry != null && entry in entries) {
                     entry.row = entry.row.copy(summary = statusText, status = StoredRow.CANCELLED)
                 }
             }

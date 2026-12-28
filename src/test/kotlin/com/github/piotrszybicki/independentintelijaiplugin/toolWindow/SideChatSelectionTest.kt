@@ -11,7 +11,8 @@ class SideChatSelectionTest {
         SwingUtilities.invokeAndWait {
             var selection: String? = null
             val row = AssistantRow("A short answer", onSideChat = { selection = it })
-            val scroll = row.components.single() as javax.swing.JScrollPane
+            val scroll =
+                (row.components.single() as java.awt.Container).components.single() as javax.swing.JScrollPane
             val body = scroll.viewport.view as HtmlTextPane
             val content = body.document.getText(0, body.document.length)
             val start = content.indexOf("short")

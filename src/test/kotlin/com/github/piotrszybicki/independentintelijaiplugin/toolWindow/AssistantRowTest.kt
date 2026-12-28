@@ -18,7 +18,8 @@ class AssistantRowTest {
                 AssistantRow("```bash\necho '<hello>'\ngit status\n```", onCopyCode = { copied = it }) {
                     pasted = true
                 }
-            val scroll = row.components.single() as JScrollPane
+            val card = row.components.single() as java.awt.Container
+            val scroll = card.components.single() as JScrollPane
             val body = scroll.viewport.view as HtmlTextPane
             val copy = body.components.filterIsInstance<JButton>().first { it.toolTipText == "Copy code" }
             copy.doClick()
@@ -33,7 +34,8 @@ class AssistantRowTest {
         SwingUtilities.invokeAndWait {
             var pasted: String? = null
             val row = AssistantRow("```bash\ngit status\n```") { pasted = it }
-            val scroll = row.components.single() as JScrollPane
+            val card = row.components.single() as java.awt.Container
+            val scroll = card.components.single() as JScrollPane
             val body = scroll.viewport.view as HtmlTextPane
             body.components
                 .filterIsInstance<JButton>()
@@ -48,10 +50,12 @@ class AssistantRowTest {
         SwingUtilities.invokeAndWait {
             val code = "x".repeat(300)
             val row = AssistantRow("```\n$code\n```")
-            val scroll = row.components.single() as JScrollPane
+            val card = row.components.single() as java.awt.Container
+            val scroll = card.components.single() as JScrollPane
             row.applyAvailableWidth(240)
             row.setSize(240, row.preferredSize.height)
             row.doLayout()
+            card.doLayout()
             scroll.doLayout()
             scroll.viewport.doLayout()
 
@@ -70,7 +74,8 @@ class AssistantRowTest {
     fun `ordinary prose wraps without horizontal scrolling`() {
         SwingUtilities.invokeAndWait {
             val row = AssistantRow("Some ordinary answer text. ".repeat(60))
-            val scroll = row.components.single() as JScrollPane
+            val card = row.components.single() as java.awt.Container
+            val scroll = card.components.single() as JScrollPane
             row.applyAvailableWidth(240)
             val narrowHeight = row.preferredSize.height
             assertEquals(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER, scroll.horizontalScrollBarPolicy)

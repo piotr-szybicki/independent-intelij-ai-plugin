@@ -26,6 +26,17 @@ internal class AssistantRow(
             horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
         }
 
+    private val card =
+        RoundedPanel(
+            BorderLayout(),
+            arc = { ChatMetrics.arc },
+            fill = { ChatColors.card },
+            stroke = { ChatColors.cardBorder },
+        ).apply {
+            border = JBUI.Borders.empty(ChatMetrics.bubblePadding)
+            add(scrollPane, BorderLayout.CENTER)
+        }
+
     init {
         val blocks = ShellCommandBlocks(markdown)
         body.setHtml(blocks.html) { ShellCommandBlocks(markdown).html }
@@ -34,14 +45,15 @@ internal class AssistantRow(
         val controls = ShellCodeControls(body, blocks.contents, onCopyCode, onPasteCommand)
         body.layoutControls = controls::layout
         scrollPane.viewport.addChangeListener { controls.layout() }
-        add(scrollPane, BorderLayout.CENTER)
+        add(card, BorderLayout.CENTER)
     }
 
     override fun applyAvailableWidth(width: Int) {
-        body.applyWidth(width)
+        val innerWidth = (width - ChatMetrics.bubblePadding * 2).coerceAtLeast(1)
+        body.applyWidth(innerWidth)
         // Reserve scrollbar height in the transcript's vertical layout when content cannot wrap.
         scrollPane.horizontalScrollBarPolicy =
-            if (body.preferredSize.width > width) {
+            if (body.preferredSize.width > innerWidth) {
                 ScrollPaneConstants.HORIZONTAL_SCROLLBAR_ALWAYS
             } else {
                 ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
