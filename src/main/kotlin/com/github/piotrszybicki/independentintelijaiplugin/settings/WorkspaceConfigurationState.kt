@@ -2,7 +2,6 @@ package com.github.piotrszybicki.independentintelijaiplugin.settings
 
 import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpServerConfig
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillRoot
-import com.github.piotrszybicki.independentintelijaiplugin.tools.ToolCatalog
 import com.intellij.openapi.components.PersistentStateComponent
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.State
@@ -70,7 +69,7 @@ class WorkspaceConfigurationState : PersistentStateComponent<WorkspaceConfigurat
         var activeModel: String = "",
         var maxIterations: Int = DEFAULT_MAX_ITERATIONS,
         var confirmMcpToolCalls: Boolean = true,
-        var enabledTools: String = ToolCatalog.DEFAULT_ENABLED,
+        var enabledTools: String = "",
         var skillPaths: String = SkillRoot.DEFAULT_PATHS,
         var enabledSkills: String = "",
         var systemPrompt: String = "",

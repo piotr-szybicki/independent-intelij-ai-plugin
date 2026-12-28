@@ -40,7 +40,7 @@ class ConversationToolsDialog(
     private val entries =
         ToolCatalog.entries +
             if (canDelegate) {
-                listOf(ToolCatalog.Entry("delegate_to_agent", ToolCategory.SUPPORT, true) { error("UI only") })
+                listOf(ToolCatalog.Entry("delegate_to_agent", ToolCategory.SUPPORT) { error("UI only") })
             } else {
                 emptyList()
             }
@@ -132,7 +132,6 @@ class ConversationToolsDialog(
     private fun toolsTab(): JComponent =
         panel {
             row {
-                button("Read-Only Defaults") { selectTools(ToolCatalog.parse(ToolCatalog.DEFAULT_ENABLED)) }
                 button("Select All") { selectTools(entries.mapTo(mutableSetOf()) { it.name }) }
                 button("Clear") { selectTools(emptySet()) }
             }
