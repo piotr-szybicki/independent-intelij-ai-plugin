@@ -62,11 +62,13 @@ class IdeCodeSyntaxHighlighterTest : BasePlatformTestCase() {
 
     fun testLanguageBadgeAndColorSchemeChangeRefresh() {
         val row = AssistantRow("```java\nclass Main {}\n```\n\n```\nplain\n```")
-        val scroll = row.components.single() as JScrollPane
+        val card = row.components.single() as java.awt.Container
+        val scroll = card.components.single() as JScrollPane
         val body = scroll.viewport.view as HtmlTextPane
         row.applyAvailableWidth(500)
         row.setSize(500, row.preferredSize.height)
         row.doLayout()
+        card.doLayout()
         scroll.doLayout()
         scroll.viewport.doLayout()
         body.doLayout()
