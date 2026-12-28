@@ -165,7 +165,7 @@ internal class DefaultsConfigTab(
             } else {
                 conversationDefaultTools
             }
-        val dialog = ToolSelectionDialog(project, initial)
+        val dialog = ToolSelectionDialog(project, initial, includeDelegate = true)
         if (!dialog.showAndGet()) return
         overrideConversationToolsBox.isSelected = true
         conversationDefaultTools = dialog.selectedTools

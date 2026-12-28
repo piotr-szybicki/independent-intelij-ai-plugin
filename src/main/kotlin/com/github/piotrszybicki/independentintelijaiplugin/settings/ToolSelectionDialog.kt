@@ -16,9 +16,18 @@ import javax.swing.JPanel
 class ToolSelectionDialog(
     project: Project?,
     selected: Set<String>,
+    includeDelegate: Boolean = false,
 ) : DialogWrapper(project) {
+    private val entries =
+        ToolCatalog.entries +
+            if (includeDelegate) {
+                listOf(ToolCatalog.Entry("delegate_to_agent", ToolCategory.SUPPORT) { error("UI only") })
+            } else {
+                emptyList()
+            }
+
     private val boxes: Map<String, JBCheckBox> =
-        ToolCatalog.entries.associate { it.name to JBCheckBox(it.name, it.name in selected) }
+        entries.associate { it.name to JBCheckBox(it.name, it.name in selected) }
 
     private val masters: Map<ToolCategory, JBCheckBox> =
         ToolCategory.entries.associateWith { JBCheckBox(it.displayName) }
@@ -49,15 +58,14 @@ class ToolSelectionDialog(
                     )
                 }
                 row {
-                    button("Read-Only Defaults") { select(ToolCatalog.parse(ToolCatalog.DEFAULT_ENABLED)) }
-                    button("Select All") { select(ToolCatalog.entries.mapTo(mutableSetOf()) { it.name }) }
+                    button("Select All") { select(entries.mapTo(mutableSetOf()) { it.name }) }
                     button("Clear") { select(emptySet()) }
                 }
                 for (category in ToolCategory.entries) {
                     group {
                         row { cell(masters.getValue(category)) }
                         indent {
-                            for (entry in ToolCatalog.entries.filter { it.category == category }) {
+                            for (entry in entries.filter { it.category == category }) {
                                 row { cell(boxes.getValue(entry.name)) }
                             }
                         }

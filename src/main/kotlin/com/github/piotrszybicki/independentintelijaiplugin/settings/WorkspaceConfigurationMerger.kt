@@ -2,7 +2,6 @@ package com.github.piotrszybicki.independentintelijaiplugin.settings
 
 import com.github.piotrszybicki.independentintelijaiplugin.mcp.McpServerConfig
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillRoot
-import com.github.piotrszybicki.independentintelijaiplugin.tools.ToolCatalog
 
 object WorkspaceConfigurationMerger {
     data class WorkspaceSections(
@@ -102,7 +101,7 @@ object WorkspaceConfigurationMerger {
                 target.maxIterations = appState.maxIterations
             }
             target.confirmMcpToolCalls = appState.confirmMcpToolCalls
-            if (appState.enabledTools != ToolCatalog.DEFAULT_ENABLED) {
+            if (appState.enabledTools.isNotBlank()) {
                 target.enabledTools = appState.enabledTools
             }
             if (appState.skillPaths != SkillRoot.DEFAULT_PATHS) {

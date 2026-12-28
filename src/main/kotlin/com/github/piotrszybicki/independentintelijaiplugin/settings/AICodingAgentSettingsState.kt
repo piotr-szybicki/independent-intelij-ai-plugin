@@ -1,7 +1,6 @@
 package com.github.piotrszybicki.independentintelijaiplugin.settings
 
 import com.github.piotrszybicki.independentintelijaiplugin.skills.SkillRoot
-import com.github.piotrszybicki.independentintelijaiplugin.tools.ToolCatalog
 import com.intellij.openapi.components.PersistentStateComponent
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.State
@@ -18,7 +17,7 @@ class AICodingAgentSettingsState : PersistentStateComponent<AICodingAgentSetting
         var maxToolOutputTokens: Int = 500,
         var mcpServers: String = "",
         var confirmMcpToolCalls: Boolean = true,
-        var enabledTools: String = ToolCatalog.DEFAULT_ENABLED,
+        var enabledTools: String = "",
         var enabledMcpTools: String = "",
         var skillPaths: String = SkillRoot.DEFAULT_PATHS,
         var enabledSkills: String = "",
