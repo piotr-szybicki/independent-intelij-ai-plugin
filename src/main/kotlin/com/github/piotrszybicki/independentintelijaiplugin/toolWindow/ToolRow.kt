@@ -46,6 +46,12 @@ internal class ToolRow(
     private var detailsLoaded = false
     private var availableWidth = -1
 
+    private val approvalContainer =
+        JPanel(BorderLayout()).apply {
+            isOpaque = false
+            isVisible = false
+        }
+
     private val liveConsoleContainer =
         JPanel(BorderLayout()).apply {
             isOpaque = false
@@ -106,6 +112,7 @@ internal class ToolRow(
         val southStack =
             JPanel(VerticalLayout(JBUI.scale(4), VerticalLayout.FILL)).apply {
                 isOpaque = false
+                add(approvalContainer)
                 add(liveConsoleContainer)
             }
 
@@ -139,6 +146,7 @@ internal class ToolRow(
         if (
             component === detailPane ||
             component === copyButton ||
+            component === approvalContainer ||
             component === liveConsoleContainer
         ) {
             return
@@ -158,6 +166,14 @@ internal class ToolRow(
         liveConsole?.finish()
         if (expanded) loadDetails()
         setStatus(status)
+        revalidate()
+        repaint()
+    }
+
+    override fun attachApproval(panel: JComponent) {
+        approvalContainer.removeAll()
+        approvalContainer.add(panel, BorderLayout.CENTER)
+        approvalContainer.isVisible = true
         revalidate()
         repaint()
     }
@@ -201,6 +217,7 @@ internal class ToolRow(
         if (expanded && !detailsLoaded) loadDetails()
         detailPane.isVisible = expanded
         copyButton.isVisible = expanded
+        if (approvalContainer.componentCount > 0) approvalContainer.isVisible = expanded
         if (liveConsole != null) liveConsoleContainer.isVisible = expanded
         revalidate()
         repaint()

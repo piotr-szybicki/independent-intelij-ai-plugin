@@ -198,12 +198,26 @@ internal class TranscriptLedger(
         details: String = "",
     ) {
         val confText = confidence?.let { " (${String.format(Locale.ROOT, "%.2f", it)})" }.orEmpty()
+        val name = "decision_model"
+        val summary = "Decision-1.1 → $decision$confText"
+        val status = ChatTranscript.ToolStatus.DONE
+        entries +=
+            Entry(
+                StoredRow(
+                    StoredRow.TOOL,
+                    name = name,
+                    summary = summary,
+                    details = details,
+                    status = TranscriptEntryRenderer.stored(status),
+                    requestId = "",
+                ),
+            )
         transcript.addToolCall(
             requestId = "",
-            name = "decision_model",
-            summary = "Decision-1.1 → $decision$confText",
+            name = name,
+            summary = summary,
             details = details,
-            status = ChatTranscript.ToolStatus.DONE,
+            status = status,
         )
     }
 
@@ -237,7 +251,7 @@ internal class TranscriptLedger(
         request: ApprovalRequest,
         onDecision: (ApprovalDecision) -> Unit,
     ): TranscriptInteractiveCards.ApprovalHandle =
-        TranscriptCardPresenter.presentApproval(transcript, entries, request, onDecision)
+        TranscriptCardPresenter.presentApproval(transcript, entries, request, onDecision, runningTool)
 
     override fun addHandoff(
         agentName: String,
